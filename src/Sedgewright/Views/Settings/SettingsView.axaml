@@ -96,24 +96,6 @@
         </Button>
 
         <Button Classes="settings-nav"
-                Classes.active="{Binding IsAdvancedSelected}"
-                Command="{Binding SelectSettingsSectionCommand}"
-                CommandParameter="Advanced">
-          <Grid ColumnDefinitions="Auto,*"
-                ColumnSpacing="9">
-            <shapes:Ellipse Width="7"
-                     Height="7"
-                     Fill="{DynamicResource MutedBrush}"
-                     VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1"
-                       Text="Advanced"
-                       FontSize="12"
-                       FontWeight="SemiBold"
-                       VerticalAlignment="Center" />
-          </Grid>
-        </Button>
-
-        <Button Classes="settings-nav"
                 Classes.active="{Binding IsUpdatesSelected}"
                 Command="{Binding SelectSettingsSectionCommand}"
                 CommandParameter="Updates">
@@ -245,26 +227,32 @@
                   BorderThickness="1"
                   CornerRadius="12"
                   Background="{DynamicResource SurfaceBrush}">
-            <Grid ColumnDefinitions="Auto,*"
-                  ColumnSpacing="14">
-              <Border Width="38"
-                      Height="38"
-                      CornerRadius="10"
-                      Background="{DynamicResource AccentTintBrush}"
-                      VerticalAlignment="Top">
-                <shapes:Ellipse Width="10"
-                         Height="10"
-                         Fill="{DynamicResource AccentBrush}" />
-              </Border>
-              <StackPanel Grid.Column="1" Spacing="4">
-                <TextBlock Text="Chat configuration"
+            <StackPanel Spacing="10">
+              <StackPanel Spacing="3">
+                <TextBlock Text="Default working directory"
                            FontSize="14"
                            FontWeight="SemiBold" />
-                <TextBlock Text="Agent, model, and session controls are available directly in the Chat workspace."
+                <TextBlock Text="Used as the starting directory for future workspace operations."
                            Classes="small muted"
                            TextWrapping="Wrap" />
               </StackPanel>
-            </Grid>
+
+              <Grid ColumnDefinitions="*,Auto"
+                    ColumnSpacing="8">
+                <TextBox Text="{Binding DefaultWorkingDirectory, Mode=TwoWay}"
+                         PlaceholderText="Working directory"
+                         HorizontalAlignment="Stretch" />
+                <Button Grid.Column="1"
+                        Content="Browse"
+                        Command="{Binding BrowseDefaultWorkingDirectoryCommand}"
+                        MinWidth="92" />
+              </Grid>
+
+              <TextBlock Text="{Binding StatusText}"
+                         IsVisible="{Binding HasStatusText}"
+                         Classes="small muted"
+                         TextWrapping="Wrap" />
+            </StackPanel>
           </Border>
         </StackPanel>
 
@@ -302,51 +290,6 @@
                             OnContent="Dark"
                             VerticalAlignment="Center" />
             </Grid>
-          </Border>
-        </StackPanel>
-
-        <StackPanel IsVisible="{Binding IsAdvancedSelected}" Spacing="12">
-          <StackPanel Spacing="3" Margin="2,2,2,4">
-            <TextBlock Text="WORKSPACE"
-                       Classes="eyebrow" />
-            <TextBlock Text="Advanced"
-                       FontSize="20"
-                       FontWeight="SemiBold" />
-            <TextBlock Text="Paths and local workspace defaults."
-                       Classes="small muted" />
-          </StackPanel>
-
-          <Border Padding="18"
-                  BorderBrush="{DynamicResource BorderBrush}"
-                  BorderThickness="1"
-                  CornerRadius="12"
-                  Background="{DynamicResource SurfaceBrush}">
-            <StackPanel Spacing="10">
-              <StackPanel Spacing="3">
-                <TextBlock Text="Default working directory"
-                           FontSize="14"
-                           FontWeight="SemiBold" />
-                <TextBlock Text="Used as the starting directory for future workspace operations."
-                           Classes="small muted"
-                           TextWrapping="Wrap" />
-              </StackPanel>
-
-              <Grid ColumnDefinitions="*,Auto"
-                    ColumnSpacing="8">
-                <TextBox Text="{Binding DefaultWorkingDirectory, Mode=TwoWay}"
-                         PlaceholderText="Working directory"
-                         HorizontalAlignment="Stretch" />
-                <Button Grid.Column="1"
-                        Content="Browse"
-                        Command="{Binding BrowseDefaultWorkingDirectoryCommand}"
-                        MinWidth="92" />
-              </Grid>
-
-              <TextBlock Text="{Binding StatusText}"
-                         IsVisible="{Binding HasStatusText}"
-                         Classes="small muted"
-                         TextWrapping="Wrap" />
-            </StackPanel>
           </Border>
         </StackPanel>
 

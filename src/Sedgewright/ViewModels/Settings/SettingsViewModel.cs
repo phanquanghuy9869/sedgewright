@@ -218,7 +218,6 @@ namespace Sedgewright.ViewModels.Settings;
             OnPropertyChanged(nameof(IsProvidersSelected));
             OnPropertyChanged(nameof(IsChatSelected));
             OnPropertyChanged(nameof(IsAppearanceSelected));
-            OnPropertyChanged(nameof(IsAdvancedSelected));
             OnPropertyChanged(nameof(IsUpdatesSelected));
         }
     }
@@ -239,11 +238,6 @@ namespace Sedgewright.ViewModels.Settings;
     public bool IsAppearanceSelected => SelectedSettingsSection == "Appearance";
 
     /// <summary>
-    /// Gets whether the Advanced section is visible.
-    /// </summary>
-    public bool IsAdvancedSelected => SelectedSettingsSection == "Advanced";
-
-    /// <summary>
     /// Gets whether the Updates section is visible.
     /// </summary>
     public bool IsUpdatesSelected => SelectedSettingsSection == "Updates";
@@ -262,7 +256,6 @@ namespace Sedgewright.ViewModels.Settings;
         {
             "Chat" => "Chat",
             "Appearance" => "Appearance",
-            "Advanced" => "Advanced",
             "Updates" => "Updates",
             _ => "Providers",
         };
