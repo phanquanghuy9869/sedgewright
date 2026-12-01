@@ -80,7 +80,8 @@ public static class AIContentExtensions
         string? messageId)
     {
         string toolName = string.IsNullOrWhiteSpace(functionCall.Name) ? "unknown tool" : functionCall.Name;
-        string details = $"Arguments:{Environment.NewLine}{SerializePayload(functionCall.Arguments ?? new Dictionary<string, object?>())}";
+        object arguments = functionCall.Arguments ?? new Dictionary<string, object?>();
+        string details = $"Arguments:{Environment.NewLine}{SerializePayload(arguments)}";
         if (!string.IsNullOrWhiteSpace(functionCall.CallId))
         {
             details = $"Call ID: {functionCall.CallId}{Environment.NewLine}{details}";
@@ -95,7 +96,8 @@ public static class AIContentExtensions
             responseId,
             messageId,
             CallId: functionCall.CallId,
-            Details: details);
+            Details: details,
+            PayloadPreview: $"Arguments: {SerializePayloadPreview(arguments)}");
     }
 
     private static IntermediateUpdate CreateToolResultUpdate(
@@ -126,10 +128,16 @@ public static class AIContentExtensions
             responseId,
             messageId,
             CallId: functionResult.CallId,
-            Details: details);
+            Details: details,
+            PayloadPreview: functionResult.Exception is null
+                ? $"Result: {SerializePayloadPreview(functionResult.Result)}"
+                : $"Error: {SerializePayloadPreview(errorDetails)}");
     }
 
     private static string SerializePayload(object? payload)
+        => SerializePayload(payload, PayloadJsonOptions);
+
+    private static string SerializePayload(object? payload, JsonSerializerOptions? options)
     {
         if (payload is null)
         {
@@ -138,12 +146,20 @@ public static class AIContentExtensions
 
         try
         {
-            return JsonSerializer.Serialize(payload, payload.GetType(), PayloadJsonOptions);
+            return JsonSerializer.Serialize(payload, payload.GetType(), options);
         }
         catch (Exception exception) when (exception is JsonException or NotSupportedException)
         {
             return $"Unable to serialize {payload.GetType().Name} as JSON: {exception.Message}{Environment.NewLine}{payload}";
         }
+    }
+
+    private static string SerializePayloadPreview(object? payload)
+    {
+        string serializedPayload = payload is string text
+            ? text
+            : SerializePayload(payload, null);
+        return string.Join(" ", serializedPayload.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
     }
 
     private static IntermediateUpdate CreateApprovalUpdate(

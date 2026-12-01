@@ -72,7 +72,7 @@
                         </Button.Foreground>
                     </Button>
                 </Grid>
-                <TextBlock Text="{Binding Update}"
+                <TextBlock Text="{Binding ActivitySummary}"
                            IsVisible="{Binding HasStandaloneUpdate}"
                            Classes="chat-body"
                            TextWrapping="NoWrap"

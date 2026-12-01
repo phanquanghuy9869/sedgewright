@@ -147,6 +147,7 @@ public sealed record MagenticProgressSnapshot(
 /// <param name="ResponseId">The agent response identifier, when available.</param>
 /// <param name="MessageId">The agent message identifier, when available.</param>
 /// <param name="Progress">Typed Magentic progress fields, when the update is a progress snapshot.</param>
+/// <param name="PayloadPreview">Compact payload text to append to the activity summary line.</param>
 public sealed record IntermediateUpdate(
 	string Source,
 	string Update,
@@ -157,7 +158,8 @@ public sealed record IntermediateUpdate(
 	string? MessageId = null,
 	string? CallId = null,
 	MagenticProgressSnapshot? Progress = null,
-	string? Details = null)
+	string? Details = null,
+	string? PayloadPreview = null)
 {
 	/// <summary>
 	/// Gets whether the update includes a structured progress snapshot.
@@ -173,6 +175,13 @@ public sealed record IntermediateUpdate(
 	/// Gets whether this activity includes a tool call identifier.
 	/// </summary>
 	public bool HasCallId => !string.IsNullOrWhiteSpace(CallId);
+
+	/// <summary>
+	/// Gets the single-line activity summary with a compact tool payload, when available.
+	/// </summary>
+	public string ActivitySummary => string.IsNullOrWhiteSpace(PayloadPreview)
+		? Update
+		: $"{Update.TrimEnd('.', ':', ' ')}: {PayloadPreview}";
 
 	/// <summary>
 	/// Gets whether the update text should be shown separately from the activity title.

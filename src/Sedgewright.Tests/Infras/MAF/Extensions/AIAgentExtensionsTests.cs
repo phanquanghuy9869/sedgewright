@@ -19,7 +19,7 @@ namespace Sedgewright.Tests.Infras.MAF.Extensions;
 public sealed class AIAgentExtensionsTests
 {
     [Test]
-    public void ToActivityUpdate_ForFunctionCallHidesArguments()
+    public void ToActivityUpdate_ForFunctionCallCreatesCompactArgumentsSummary()
     {
         FunctionCallContent content = new(
             "call-123",
@@ -36,7 +36,32 @@ public sealed class AIAgentExtensionsTests
             Assert.That(update.Kind, Is.EqualTo(IntermediateUpdateKind.ToolCall));
             Assert.That(update.Update, Does.Contain("search_files"));
             Assert.That(update.CallId, Is.EqualTo("call-123"));
-            Assert.That(update.Details, Does.Not.Contain("Agent Framework"));
+            Assert.That(update.ActivitySummary, Is.EqualTo("search_files was requested: Arguments: {\"query\":\"Agent Framework\"}"));
+            Assert.That(update.Details, Does.Contain("Call ID: call-123"));
+            Assert.That(update.Details, Does.Contain("Agent Framework"));
+        }
+    }
+
+    [Test]
+    public void ToActivityUpdate_ForFunctionResultCreatesCompactResultSummaryAndKeepsFullDetails()
+    {
+        FunctionResultContent content = new(
+            "call-123",
+            new Dictionary<string, object?>
+            {
+                ["output"] = "ABC",
+            });
+
+        IntermediateUpdate update = content.ToActivityUpdate("Research Agent")!;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(update.Kind, Is.EqualTo(IntermediateUpdateKind.ToolResult));
+            Assert.That(update.ActivitySummary, Is.EqualTo("Tool call completed: Result: {\"output\":\"ABC\"}"));
+            Assert.That(update.ActivitySummary, Does.Not.Contain(Environment.NewLine));
+            Assert.That(update.Details, Does.Contain("Call ID: call-123"));
+            Assert.That(update.Details, Does.Contain("Result:"));
+            Assert.That(update.Details, Does.Contain("\"output\": \"ABC\""));
         }
     }
 
