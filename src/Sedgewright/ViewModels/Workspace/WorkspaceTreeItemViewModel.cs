@@ -27,6 +27,8 @@ public sealed class WorkspaceTreeItemViewModel : ViewModelBase
     private bool _isLoading;
     private string _errorMessage = string.Empty;
     private Task? _loadTask;
+    private CancellationTokenSource? _loadCancellation;
+    private int _loadVersion;
 
     private WorkspaceTreeItemViewModel(
         string name,
@@ -164,35 +166,69 @@ public sealed class WorkspaceTreeItemViewModel : ViewModelBase
     /// </summary>
     /// <returns>A task that completes when loading finishes. It never throws for filesystem failures.</returns>
     public Task LoadChildrenAsync()
-        => _loadTask ??= LoadChildrenCoreAsync();
-
-    private async Task LoadChildrenCoreAsync()
     {
-        if (!IsDirectory || _fileSystemService is null)
+        if (_loadTask is not null)
+        {
+            return _loadTask;
+        }
+
+        int loadVersion = ++_loadVersion;
+        return _loadTask = LoadChildrenCoreAsync(loadVersion);
+    }
+
+    /// <summary>
+    /// Re-reads this folder if it has already been requested, cancelling any older in-flight load.
+    /// </summary>
+    /// <returns>A task that completes when the refreshed listing has been applied.</returns>
+    public Task RefreshChildrenAsync()
+    {
+        if (!IsDirectory || _fileSystemService is null || _loadTask is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        _loadCancellation?.Cancel();
+        _loadTask = null;
+        IsLoaded = false;
+        return LoadChildrenAsync();
+    }
+
+    private async Task LoadChildrenCoreAsync(int loadVersion)
+    {
+        IFileSystemService? fileSystemService = _fileSystemService;
+        if (!IsDirectory || fileSystemService is null)
         {
             return;
         }
 
+        CancellationTokenSource loadCancellation =
+            CancellationTokenSource.CreateLinkedTokenSource(_cancellationToken);
+        _loadCancellation = loadCancellation;
         IsLoading = true;
 
         try
         {
             Result<IReadOnlyList<FileSystemEntry>, IApplicationError> result =
-                await _fileSystemService.GetChildrenAsync(FullPath, _cancellationToken);
+                await fileSystemService.GetChildrenAsync(FullPath, loadCancellation.Token);
 
-            Children.Clear();
-
-            if (result.IsFailure)
+            if (loadCancellation.IsCancellationRequested || loadVersion != _loadVersion)
             {
-                ErrorMessage = string.Join(" ", result.Error.Messages);
                 return;
             }
 
-            foreach (FileSystemEntry entry in result.Value)
+            if (result.IsFailure)
             {
-                Children.Add(FromEntry(entry, _fileSystemService, _cancellationToken));
+                if (!HasVisibleChildren())
+                {
+                    Children.Clear();
+                }
+
+                ErrorMessage = string.Join(" ", result.Error.Messages);
+                IsLoaded = false;
+                return;
             }
 
+            ReconcileChildren(result.Value, fileSystemService);
             ErrorMessage = string.Empty;
             IsLoaded = true;
         }
@@ -202,7 +238,74 @@ public sealed class WorkspaceTreeItemViewModel : ViewModelBase
         }
         finally
         {
-            IsLoading = false;
+            if (ReferenceEquals(_loadCancellation, loadCancellation))
+            {
+                _loadCancellation = null;
+                IsLoading = false;
+            }
+
+            loadCancellation.Dispose();
+        }
+    }
+
+    private bool HasVisibleChildren()
+    {
+        foreach (WorkspaceTreeItemViewModel child in Children)
+        {
+            if (!child.IsPlaceholder)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void ReconcileChildren(
+        IReadOnlyList<FileSystemEntry> entries,
+        IFileSystemService fileSystemService)
+    {
+        List<WorkspaceTreeItemViewModel> updatedChildren = [];
+        foreach (FileSystemEntry entry in entries)
+        {
+            WorkspaceTreeItemViewModel? existingChild = null;
+            foreach (WorkspaceTreeItemViewModel child in Children)
+            {
+                if (!child.IsPlaceholder
+                    && child.IsDirectory == entry.IsDirectory
+                    && string.Equals(child.FullPath, entry.FullPath, StringComparison.Ordinal))
+                {
+                    existingChild = child;
+                    break;
+                }
+            }
+
+            updatedChildren.Add(existingChild
+                ?? FromEntry(entry, fileSystemService, _cancellationToken));
+        }
+
+        for (int index = 0; index < updatedChildren.Count; index++)
+        {
+            WorkspaceTreeItemViewModel child = updatedChildren[index];
+            if (index < Children.Count && ReferenceEquals(Children[index], child))
+            {
+                continue;
+            }
+
+            int currentIndex = Children.IndexOf(child);
+            if (currentIndex >= 0)
+            {
+                Children.Move(currentIndex, index);
+            }
+            else
+            {
+                Children.Insert(index, child);
+            }
+        }
+
+        while (Children.Count > updatedChildren.Count)
+        {
+            Children.RemoveAt(Children.Count - 1);
         }
     }
 }

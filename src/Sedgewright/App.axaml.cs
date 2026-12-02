@@ -113,6 +113,8 @@ public partial class App : Avalonia.Application
         services.AddSingleton<ScheduledJobsViewModel>();
         services.AddSingleton<IScheduledJobDialogService, ScheduledJobDialogService>();
         services.AddSingleton<IFileSystemService, FileSystemService>();
+        services.AddSingleton<IFileSystemChangeWatcher, FileSystemChangeWatcher>();
+        services.AddSingleton<IUiThreadDispatcher, AvaloniaUiThreadDispatcher>();
         services.AddSingleton<WorkspaceTreePanelViewModel>();
         services.AddSingleton<OrchestrationUseCases>();
         services.AddSingleton<ILLMProviderRepository, LLMProviderRepository>();

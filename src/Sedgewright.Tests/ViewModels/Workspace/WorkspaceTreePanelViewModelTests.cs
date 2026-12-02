@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using CSharpFunctionalExtensions;
 using Microsoft.Agents.AI;
+using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 using Sedgewright.Apps.Abstractions;
 using Sedgewright.Entities;
@@ -29,7 +30,7 @@ public sealed class WorkspaceTreePanelViewModelTests
             new FileSystemEntry("src", SourceFolder, IsDirectory: true),
             new FileSystemEntry("README.md", Path.Combine(Root, "README.md"), IsDirectory: false));
         FakeSharedState sharedState = new(new ApplicationSettings { DefaultWorkingDirectory = Root });
-        WorkspaceTreePanelViewModel viewModel = new(sharedState, fileSystem);
+        WorkspaceTreePanelViewModel viewModel = CreateViewModel(sharedState, fileSystem);
 
         viewModel.Initialize();
         await viewModel.RootItems.Single().LoadChildrenAsync();
@@ -49,7 +50,9 @@ public sealed class WorkspaceTreePanelViewModelTests
         FakeFileSystemService fileSystem = new();
         fileSystem.AddDirectory(Root, new FileSystemEntry("src", SourceFolder, IsDirectory: true));
         fileSystem.AddDirectory(SourceFolder, new FileSystemEntry("App.axaml", Path.Combine(SourceFolder, "App.axaml"), IsDirectory: false));
-        WorkspaceTreePanelViewModel viewModel = new(new FakeSharedState(new ApplicationSettings { DefaultWorkingDirectory = Root }), fileSystem);
+        WorkspaceTreePanelViewModel viewModel = CreateViewModel(
+            new FakeSharedState(new ApplicationSettings { DefaultWorkingDirectory = Root }),
+            fileSystem);
         viewModel.Initialize();
         await viewModel.RootItems.Single().LoadChildrenAsync();
         WorkspaceTreeItemViewModel source = viewModel.RootItems.Single().Children.Single(child => child.Name == "src");
@@ -70,7 +73,9 @@ public sealed class WorkspaceTreePanelViewModelTests
     public async Task MissingWorkingDirectory_ShowsErrorOnRowWithoutThrowing()
     {
         FakeFileSystemService fileSystem = new();
-        WorkspaceTreePanelViewModel viewModel = new(new FakeSharedState(new ApplicationSettings { DefaultWorkingDirectory = Root }), fileSystem);
+        WorkspaceTreePanelViewModel viewModel = CreateViewModel(
+            new FakeSharedState(new ApplicationSettings { DefaultWorkingDirectory = Root }),
+            fileSystem);
 
         viewModel.Initialize();
         WorkspaceTreeItemViewModel root = viewModel.RootItems.Single();
@@ -91,7 +96,8 @@ public sealed class WorkspaceTreePanelViewModelTests
         fileSystem.AddDirectory(Root);
         fileSystem.AddDirectory(otherRoot);
         FakeSharedState sharedState = new(new ApplicationSettings { DefaultWorkingDirectory = Root });
-        WorkspaceTreePanelViewModel viewModel = new(sharedState, fileSystem);
+        FakeFileSystemChangeWatcher watcher = new();
+        WorkspaceTreePanelViewModel viewModel = CreateViewModel(sharedState, fileSystem, watcher);
         viewModel.Initialize();
 
         sharedState.Replace(new ApplicationSettings { DefaultWorkingDirectory = Root });
@@ -106,7 +112,100 @@ public sealed class WorkspaceTreePanelViewModelTests
             Assert.That(requestsForSameRoot, Is.EqualTo(1));
             Assert.That(viewModel.RootPath, Is.EqualTo(otherRoot));
             Assert.That(viewModel.RootItems.Single().FullPath, Is.EqualTo(otherRoot));
+            Assert.That(watcher.WatchedRoot, Is.EqualTo(otherRoot));
         }
+    }
+
+    [Test]
+    public async Task WatcherChange_RefreshesLoadedDirectoryAndPreservesUnchangedRows()
+    {
+        string existingFile = Path.Combine(Root, "README.md");
+        string addedFile = Path.Combine(Root, "notes.txt");
+        FakeFileSystemService fileSystem = new();
+        fileSystem.AddDirectory(Root, new FileSystemEntry("README.md", existingFile, IsDirectory: false));
+        FakeSharedState sharedState = new(new ApplicationSettings { DefaultWorkingDirectory = Root });
+        FakeFileSystemChangeWatcher watcher = new();
+        WorkspaceTreePanelViewModel viewModel = CreateViewModel(sharedState, fileSystem, watcher);
+        viewModel.Initialize();
+        WorkspaceTreeItemViewModel root = viewModel.RootItems.Single();
+        await root.LoadChildrenAsync();
+        WorkspaceTreeItemViewModel existingRow = root.Children.Single();
+
+        fileSystem.AddDirectory(
+            Root,
+            new FileSystemEntry("README.md", existingFile, IsDirectory: false),
+            new FileSystemEntry("notes.txt", addedFile, IsDirectory: false));
+        watcher.RaiseChanged(Root, addedFile);
+
+        await WaitForChildAsync(root, "notes.txt");
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(root.Children.Select(child => child.Name), Is.EqualTo(new[] { "README.md", "notes.txt" }));
+            Assert.That(root.Children[0], Is.SameAs(existingRow));
+            Assert.That(fileSystem.RequestedDirectories.Count(path => path == Root), Is.EqualTo(2));
+        }
+    }
+
+    [Test]
+    public async Task WatcherChange_DiscardsResultFromSupersededDirectoryLoad()
+    {
+        string staleFile = Path.Combine(Root, "stale.txt");
+        string currentFile = Path.Combine(Root, "current.txt");
+        FakeFileSystemService fileSystem = new();
+        TaskCompletionSource<Result<IReadOnlyList<FileSystemEntry>, IApplicationError>> staleLoad =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource firstLoadStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        fileSystem.GetChildrenHandler = (_, requestNumber, _) =>
+        {
+            if (requestNumber == 1)
+            {
+                firstLoadStarted.SetResult();
+                return staleLoad.Task;
+            }
+
+            IReadOnlyList<FileSystemEntry> currentEntries =
+                [new FileSystemEntry("current.txt", currentFile, IsDirectory: false)];
+            return Task.FromResult(
+                Result.Success<IReadOnlyList<FileSystemEntry>, IApplicationError>(currentEntries));
+        };
+        FakeSharedState sharedState = new(new ApplicationSettings { DefaultWorkingDirectory = Root });
+        FakeFileSystemChangeWatcher watcher = new();
+        WorkspaceTreePanelViewModel viewModel = CreateViewModel(sharedState, fileSystem, watcher);
+        viewModel.Initialize();
+        WorkspaceTreeItemViewModel root = viewModel.RootItems.Single();
+        Task staleLoadTask = root.LoadChildrenAsync();
+        await firstLoadStarted.Task;
+
+        watcher.RaiseChanged(Root, currentFile);
+        await WaitForChildAsync(root, "current.txt");
+
+        IReadOnlyList<FileSystemEntry> staleEntries =
+            [new FileSystemEntry("stale.txt", staleFile, IsDirectory: false)];
+        staleLoad.SetResult(Result.Success<IReadOnlyList<FileSystemEntry>, IApplicationError>(staleEntries));
+        await staleLoadTask;
+
+        Assert.That(root.Children.Select(child => child.Name).ToArray(), Is.EqualTo(new[] { "current.txt" }));
+    }
+
+    [Test]
+    public async Task WatcherError_RefreshesLoadedDirectories()
+    {
+        string addedFile = Path.Combine(Root, "notes.txt");
+        FakeFileSystemService fileSystem = new();
+        fileSystem.AddDirectory(Root);
+        FakeSharedState sharedState = new(new ApplicationSettings { DefaultWorkingDirectory = Root });
+        FakeFileSystemChangeWatcher watcher = new();
+        WorkspaceTreePanelViewModel viewModel = CreateViewModel(sharedState, fileSystem, watcher);
+        viewModel.Initialize();
+        WorkspaceTreeItemViewModel root = viewModel.RootItems.Single();
+        await root.LoadChildrenAsync();
+        fileSystem.AddDirectory(Root, new FileSystemEntry("notes.txt", addedFile, IsDirectory: false));
+
+        watcher.RaiseError(Root, new IOException("Notification buffer overflow."));
+
+        await WaitForChildAsync(root, "notes.txt");
+        Assert.That(root.Children.Single().Name, Is.EqualTo("notes.txt"));
     }
 
     [Test]
@@ -116,7 +215,7 @@ public sealed class WorkspaceTreePanelViewModelTests
         FakeFileSystemService fileSystem = new();
         fileSystem.AddDirectory(Root, new FileSystemEntry("README.md", filePath, IsDirectory: false));
         fileSystem.AddTextFile(filePath, "# Sedgewright");
-        WorkspaceTreePanelViewModel viewModel = new(
+        WorkspaceTreePanelViewModel viewModel = CreateViewModel(
             new FakeSharedState(new ApplicationSettings { DefaultWorkingDirectory = Root }),
             fileSystem);
         viewModel.Initialize();
@@ -141,7 +240,7 @@ public sealed class WorkspaceTreePanelViewModelTests
         string filePath = Path.Combine(Root, "missing.bin");
         FakeFileSystemService fileSystem = new();
         fileSystem.AddDirectory(Root, new FileSystemEntry("missing.bin", filePath, IsDirectory: false));
-        WorkspaceTreePanelViewModel viewModel = new(
+        WorkspaceTreePanelViewModel viewModel = CreateViewModel(
             new FakeSharedState(new ApplicationSettings { DefaultWorkingDirectory = Root }),
             fileSystem);
         viewModel.Initialize();
@@ -166,7 +265,7 @@ public sealed class WorkspaceTreePanelViewModelTests
         FakeFileSystemService fileSystem = new();
         fileSystem.AddDirectory(Root, new FileSystemEntry("README.md", filePath, IsDirectory: false));
         fileSystem.AddTextFile(filePath, "# Sedgewright");
-        WorkspaceTreePanelViewModel viewModel = new(
+        WorkspaceTreePanelViewModel viewModel = CreateViewModel(
             new FakeSharedState(new ApplicationSettings { DefaultWorkingDirectory = Root }),
             fileSystem);
         viewModel.Initialize();
@@ -193,12 +292,72 @@ public sealed class WorkspaceTreePanelViewModelTests
         }
     }
 
+    private static WorkspaceTreePanelViewModel CreateViewModel(
+        FakeSharedState sharedState,
+        FakeFileSystemService fileSystem,
+        FakeFileSystemChangeWatcher? watcher = null)
+        => new(
+            sharedState,
+            fileSystem,
+            watcher ?? new FakeFileSystemChangeWatcher(),
+            new InlineUiThreadDispatcher(),
+            NullLogger<WorkspaceTreePanelViewModel>.Instance);
+
+    private static async Task WaitForChildAsync(WorkspaceTreeItemViewModel parent, string name)
+    {
+        for (int attempt = 0; attempt < 100; attempt++)
+        {
+            if (parent.Children.Any(child => child.Name == name))
+            {
+                return;
+            }
+
+            await Task.Delay(20);
+        }
+    }
+
+    private sealed class FakeFileSystemChangeWatcher : IFileSystemChangeWatcher
+    {
+        public event EventHandler<FileSystemChangeEventArgs>? Changed;
+
+        public event EventHandler<FileSystemChangeWatcherErrorEventArgs>? Error;
+
+        public string? WatchedRoot { get; private set; }
+
+        public void StartWatching(string rootPath)
+            => WatchedRoot = rootPath;
+
+        public void StopWatching()
+            => WatchedRoot = null;
+
+        public void RaiseChanged(string rootPath, string fullPath, string? oldFullPath = null)
+            => Changed?.Invoke(this, new FileSystemChangeEventArgs(rootPath, fullPath, oldFullPath));
+
+        public void RaiseError(string rootPath, Exception exception)
+            => Error?.Invoke(this, new FileSystemChangeWatcherErrorEventArgs(rootPath, exception));
+
+        public void Dispose()
+            => StopWatching();
+    }
+
+    private sealed class InlineUiThreadDispatcher : IUiThreadDispatcher
+    {
+        public Task InvokeAsync(Func<Task> action)
+            => action();
+    }
+
     private sealed class FakeFileSystemService : IFileSystemService
     {
         private readonly Dictionary<string, IReadOnlyList<FileSystemEntry>> _children = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, string> _textFiles = new(StringComparer.OrdinalIgnoreCase);
 
         public List<string> RequestedDirectories { get; } = [];
+
+        public Func<
+            string,
+            int,
+            CancellationToken,
+            Task<Result<IReadOnlyList<FileSystemEntry>, IApplicationError>>>? GetChildrenHandler { get; set; }
 
         public void AddDirectory(string path, params FileSystemEntry[] children)
             => _children[path] = children;
@@ -211,6 +370,12 @@ public sealed class WorkspaceTreePanelViewModelTests
             CancellationToken cancellationToken = default)
         {
             RequestedDirectories.Add(directoryPath);
+
+            if (GetChildrenHandler is not null)
+            {
+                int requestNumber = RequestedDirectories.Count(path => path == directoryPath);
+                return GetChildrenHandler(directoryPath, requestNumber, cancellationToken);
+            }
 
             if (_children.TryGetValue(directoryPath, out IReadOnlyList<FileSystemEntry>? entries))
             {
