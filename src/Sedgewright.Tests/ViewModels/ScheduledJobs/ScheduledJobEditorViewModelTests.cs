@@ -89,6 +89,34 @@ public sealed class ScheduledJobEditorViewModelTests
     }
 
     [Test]
+    public async Task Edit_ResolvesOnceRunDateAndTime()
+    {
+        await using SchedulingTestHost host = await SchedulingTestHost.CreateAsync();
+        int agentId = await host.SeedAgentAsync();
+        DateTimeOffset runAt = new(2031, 6, 15, 9, 20, 0, TimeSpan.Zero);
+        ScheduledJob job = await host.InsertJobAsync(job =>
+        {
+            job.Name = "One-time report";
+            job.Prompt = "Run once.";
+            job.TargetType = ChatTargetType.Agent;
+            job.TargetId = agentId;
+            job.ScheduleKind = ScheduleKind.Once;
+            job.RunAt = runAt;
+        });
+
+        ScheduledJobEditorViewModel viewModel = await CreateEditorAsync(host, job);
+        DateTimeOffset localRunAt = runAt.ToLocalTime();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.IsOnceSchedule, Is.True);
+            Assert.That(viewModel.RunAtDate,
+                Is.EqualTo(new DateTimeOffset(localRunAt.Year, localRunAt.Month, localRunAt.Day, 0, 0, 0, localRunAt.Offset)));
+            Assert.That(viewModel.RunAtTime, Is.EqualTo(localRunAt.TimeOfDay));
+        }
+    }
+
+    [Test]
     public async Task TargetFilter_FiltersOptionsAndKeepsCurrentSelection()
     {
         await using SchedulingTestHost host = await SchedulingTestHost.CreateAsync();
@@ -251,6 +279,15 @@ public sealed class ScheduledJobEditorViewModelTests
     {
         await using SchedulingTestHost host = await SchedulingTestHost.CreateAsync();
         int agentId = await host.SeedAgentAsync();
+        DateTime runAt = DateTime.Now.AddHours(2);
+        DateTimeOffset runAtDate = new(
+            runAt.Year,
+            runAt.Month,
+            runAt.Day,
+            0,
+            0,
+            0,
+            TimeSpan.Zero);
 
         await host.InScopeAsync<bool>(async services =>
         {
@@ -263,7 +300,8 @@ public sealed class ScheduledJobEditorViewModelTests
             viewModel.Prompt = "Run the launch report.";
             viewModel.SelectedTarget = viewModel.TargetOptions[0];
             viewModel.SelectedScheduleKind = viewModel.ScheduleKindOptions[2];
-            viewModel.RunAtText = DateTime.Now.AddHours(2).ToString("yyyy-MM-dd HH:mm");
+            viewModel.RunAtDate = runAtDate;
+            viewModel.RunAtTime = runAt.TimeOfDay;
 
             Task<UnitResult<IApplicationError>> closeTask = WaitForCloseAsync(viewModel);
             viewModel.SaveCommand.Execute(null);

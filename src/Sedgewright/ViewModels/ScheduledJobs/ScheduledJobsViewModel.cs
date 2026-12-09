@@ -63,6 +63,16 @@ public sealed class ScheduledJobsViewModel : ViewModelBase
     public bool HasNoItems => !HasItems;
 
     /// <summary>
+    /// Gets a compact summary of the scheduled jobs collection.
+    /// </summary>
+    public string JobSummaryText
+        => Items.Count == 0
+            ? "0 jobs"
+            : Items.Count == 1
+                ? $"1 job · {Items.Count(job => job.IsEnabled)} active"
+                : $"{Items.Count} jobs · {Items.Count(job => job.IsEnabled)} active";
+
+    /// <summary>
     /// Gets the page title.
     /// </summary>
     public string TitleText => "Scheduled jobs";
@@ -184,6 +194,7 @@ public sealed class ScheduledJobsViewModel : ViewModelBase
                 StatusText = string.Empty;
                 OnPropertyChanged(nameof(HasItems));
                 OnPropertyChanged(nameof(HasNoItems));
+                OnPropertyChanged(nameof(JobSummaryText));
             });
 
             await PopulateNextFireTimesAsync(rows);

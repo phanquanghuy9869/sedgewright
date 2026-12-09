@@ -32,7 +32,8 @@ public sealed class ScheduledJobEditorViewModel : ViewModelBase
     private string _intervalMinutes = "60";
     private string _cronExpression = "0 0 9 * * ?";
     private string _timeZoneId = "UTC";
-    private string _runAtText = string.Empty;
+    private DateTimeOffset? _runAtDate;
+    private TimeSpan? _runAtTime;
     private DateTimeOffset? _startAtDate;
     private TimeSpan? _startAtTime;
     private DateTimeOffset? _endAtDate;
@@ -286,14 +287,29 @@ public sealed class ScheduledJobEditorViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Gets or sets the one-time local date and time.
+    /// Gets or sets the local run date for a one-time schedule.
     /// </summary>
-    public string RunAtText
+    public DateTimeOffset? RunAtDate
     {
-        get => _runAtText;
+        get => _runAtDate;
         set
         {
-            if (SetProperty(ref _runAtText, value))
+            if (SetProperty(ref _runAtDate, value))
+            {
+                OnEditorFieldChanged();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets the local run time for a one-time schedule.
+    /// </summary>
+    public TimeSpan? RunAtTime
+    {
+        get => _runAtTime;
+        set
+        {
+            if (SetProperty(ref _runAtTime, value))
             {
                 OnEditorFieldChanged();
             }
@@ -467,7 +483,7 @@ public sealed class ScheduledJobEditorViewModel : ViewModelBase
         }
         else
         {
-            runAt = ParseLocal(RunAtText, "one-time run time");
+            runAt = CombineLocal(RunAtDate, RunAtTime);
         }
 
         return new ScheduledJob
@@ -506,7 +522,8 @@ public sealed class ScheduledJobEditorViewModel : ViewModelBase
 
         CronExpression = job.CronExpression ?? "0 0 9 * * ?";
         TimeZoneId = job.TimeZoneId ?? "UTC";
-        RunAtText = FormatLocal(job.RunAt);
+        RunAtDate = ToLocalDate(job.RunAt);
+        RunAtTime = job.RunAt?.ToLocalTime().TimeOfDay;
         StartAtDate = ToLocalDate(job.StartAt);
         StartAtTime = job.StartAt?.ToLocalTime().TimeOfDay;
         EndAtDate = ToLocalDate(job.EndAt);
@@ -603,23 +620,4 @@ public sealed class ScheduledJobEditorViewModel : ViewModelBase
             localDate.Offset);
     }
 
-    private static DateTimeOffset ParseLocal(string text, string fieldName)
-    {
-        if (!DateTime.TryParseExact(
-                text.Trim(),
-                "yyyy-MM-dd HH:mm",
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeLocal,
-                out DateTime local))
-        {
-            throw new InvalidOperationException($"{fieldName} must use yyyy-MM-dd HH:mm.");
-        }
-
-        return new DateTimeOffset(local).ToUniversalTime();
-    }
-
-    private static string FormatLocal(DateTimeOffset? value)
-        => value is DateTimeOffset date
-            ? date.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
-            : string.Empty;
 }

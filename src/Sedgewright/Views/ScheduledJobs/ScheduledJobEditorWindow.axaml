@@ -181,8 +181,17 @@
                                             IsVisible="{Binding IsOnceSchedule}">
                                     <TextBlock Text="Run at"
                                                FontWeight="SemiBold" />
-                                    <TextBox Text="{Binding RunAtText, Mode=TwoWay}"
-                                             PlaceholderText="yyyy-MM-dd HH:mm" />
+                                    <StackPanel Orientation="Horizontal"
+                                                Spacing="8">
+                                        <DatePicker SelectedDate="{Binding RunAtDate, Mode=TwoWay}"
+                                                    MonthFormat="MMM"
+                                                    DayFormat="dd"
+                                                    YearFormat="yy"
+                                                    Width="190" />
+                                        <TimePicker SelectedTime="{Binding RunAtTime, Mode=TwoWay}"
+                                                    ClockIdentifier="24HourClock"
+                                                    Width="110" />
+                                    </StackPanel>
                                 </StackPanel>
                             </StackPanel>
                         </Border>
