@@ -186,7 +186,7 @@
                                         <DatePicker SelectedDate="{Binding RunAtDate, Mode=TwoWay}"
                                                     MonthFormat="MMM"
                                                     DayFormat="dd"
-                                                    YearFormat="yy"
+                                                    YearFormat="yyyy"
                                                     Width="190" />
                                         <TimePicker SelectedTime="{Binding RunAtTime, Mode=TwoWay}"
                                                     ClockIdentifier="24HourClock"
@@ -207,7 +207,7 @@
                                     <DatePicker SelectedDate="{Binding StartAtDate, Mode=TwoWay}"
                                                 MonthFormat="MMM"
                                                 DayFormat="dd"
-                                                YearFormat="yy"
+                                                YearFormat="yyyy"
                                                 Width="190" />
                                     <TimePicker SelectedTime="{Binding StartAtTime, Mode=TwoWay}"
                                                 ClockIdentifier="24HourClock"
@@ -221,7 +221,7 @@
                                     <DatePicker SelectedDate="{Binding EndAtDate, Mode=TwoWay}"
                                                 MonthFormat="MMM"
                                                 DayFormat="dd"
-                                                YearFormat="yy"
+                                                YearFormat="yyyy"
                                                 Width="190" />
                                     <TimePicker SelectedTime="{Binding EndAtTime, Mode=TwoWay}"
                                                 ClockIdentifier="24HourClock"

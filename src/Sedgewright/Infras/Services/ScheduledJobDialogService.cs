@@ -31,4 +31,20 @@ public sealed class ScheduledJobDialogService : IScheduledJobDialogService
 
         return await window.ShowDialog<UnitResult<IApplicationError>>(owner);
     }
+
+    /// <inheritdoc />
+    public async Task ShowRunHistoryAsync(ScheduledJobRunHistoryViewModel viewModel)
+    {
+        IClassicDesktopStyleApplicationLifetime? desktopLifetime =
+            Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
+        Window owner = desktopLifetime?.MainWindow
+            ?? throw new InvalidOperationException("Main window is not available.");
+
+        ScheduledJobRunHistoryWindow window = new()
+        {
+            DataContext = viewModel,
+        };
+
+        await window.ShowDialog(owner);
+    }
 }

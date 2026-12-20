@@ -25,6 +25,7 @@ public sealed class ChatViewModel : ViewModelBase
 
     private readonly IChatTargetDialogService _chatTargetDialogService;
     private readonly IChatSessionService _chatSessionService;
+    private readonly IChatTargetCatalogService? _chatTargetCatalog;
     private readonly IChatService _chatService;
     private readonly ILogger<ChatViewModel> _logger;
     private readonly AsyncRelayCommand _sendCommand;
@@ -51,11 +52,13 @@ public sealed class ChatViewModel : ViewModelBase
     public ChatViewModel(
         IChatTargetDialogService chatTargetDialogService,
         IChatSessionService chatSessionService,
+        IChatTargetCatalogService? chatTargetCatalog,
         IChatService chatService,
         ILogger<ChatViewModel> logger)
     {
         _chatTargetDialogService = chatTargetDialogService;
         _chatSessionService = chatSessionService;
+        _chatTargetCatalog = chatTargetCatalog;
         _chatService = chatService;
         _logger = logger;
 
@@ -71,6 +74,23 @@ public sealed class ChatViewModel : ViewModelBase
         _approveToolCommand = new AsyncRelayCommand(ApprovePendingToolAsync, CanApprovePendingTool);
         _rejectToolCommand = new AsyncRelayCommand(RejectPendingToolAsync, CanApprovePendingTool);
         LoadingFeedback.PropertyChanged += OnLoadingFeedbackPropertyChanged;
+    }
+
+    /// <summary>
+    /// Creates the chat view-model without a target catalog for callers that do not open persisted sessions.
+    /// </summary>
+    public ChatViewModel(
+        IChatTargetDialogService chatTargetDialogService,
+        IChatSessionService chatSessionService,
+        IChatService chatService,
+        ILogger<ChatViewModel> logger)
+        : this(
+            chatTargetDialogService,
+            chatSessionService,
+            null,
+            chatService,
+            logger)
+    {
     }
 
     /// <summary>
@@ -274,6 +294,55 @@ public sealed class ChatViewModel : ViewModelBase
         {
             _logger.LogError("Could not restore the previous chat selection.");
             StatusText = $"Could not restore the previous chat selection: {exception.Message}";
+        }
+    }
+
+    /// <summary>
+    /// Restores a persisted agent session and makes it the active chat view.
+    /// </summary>
+    public async Task<UnitResult<IApplicationError>> OpenAgentSessionAsync(
+        int sessionId,
+        int agentDefinitionId)
+    {
+        try
+        {
+            if (_chatTargetCatalog is null)
+            {
+                return UnitResult.Failure<IApplicationError>(
+                    new InvalidOperationError(["Chat target discovery is not available."]));
+            }
+
+            Result<AgentRuntime, IApplicationError> restoreResult =
+                await _chatSessionService.RestoreAgentSessionAsync(sessionId, agentDefinitionId);
+            if (restoreResult.IsFailure)
+            {
+                return UnitResult.Failure<IApplicationError>(restoreResult.Error);
+            }
+
+            IReadOnlyList<IChatTarget> targets = await _chatTargetCatalog.GetTargetsAsync();
+            IChatTarget? agentTarget = targets.FirstOrDefault(
+                target => target is AgentDefinition agent && agent.Id == agentDefinitionId);
+            if (agentTarget is null)
+            {
+                return UnitResult.Failure<IApplicationError>(
+                    new InvalidOperationError(["The agent for this scheduled run is no longer available."]));
+            }
+
+            SelectedChatTarget = agentTarget;
+            UnitResult<IApplicationError> saveResult =
+                await _chatSessionService.SaveLastTargetAsync(agentTarget);
+            if (saveResult.IsFailure)
+            {
+                return saveResult;
+            }
+
+            StatusText = "Viewing the scheduled agent session.";
+            return UnitResult.Success<IApplicationError>();
+        }
+        catch (Exception exception)
+        {
+            return UnitResult.Failure<IApplicationError>(
+                new ExceptionError(["Could not open the scheduled agent session."], exception));
         }
     }
 

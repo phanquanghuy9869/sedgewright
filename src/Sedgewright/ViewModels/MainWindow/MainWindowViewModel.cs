@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.Windows.Input;
 using Avalonia.Media;
+using CSharpFunctionalExtensions;
+using Sedgewright.Models;
 using Sedgewright.ViewModels.Agents;
 using Sedgewright.ViewModels.Chat;
 using Sedgewright.ViewModels.Mcp;
@@ -53,6 +55,17 @@ public sealed class MainWindowViewModel : ViewModelBase
         ToolDefinitions = toolDefinitions;
         ScheduledJobs = scheduledJobs;
         WorkspaceTree = workspaceTree;
+        ScheduledJobs.OpenAgentSessionAsync = async (sessionId, agentDefinitionId) =>
+        {
+            UnitResult<IApplicationError> result =
+                await Chat.OpenAgentSessionAsync(sessionId, agentDefinitionId);
+            if (result.IsSuccess)
+            {
+                SelectedSectionKey = "chat";
+            }
+
+            return result;
+        };
         SectionsView =
         [
             new ShellSectionViewModel(Sections[0].Key, Sections[0].Title, Sections[0].Icon),

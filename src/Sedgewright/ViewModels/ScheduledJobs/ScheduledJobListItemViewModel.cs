@@ -16,6 +16,7 @@ public sealed class ScheduledJobListItemViewModel : ViewModelBase
     private readonly Action _toggleEnabledCallback;
     private readonly Action _runNowCallback;
     private readonly Action _selectCallback;
+    private readonly Action _viewRunsCallback;
     private bool _isSelected;
     private DateTimeOffset? _nextFireTime;
 
@@ -29,7 +30,8 @@ public sealed class ScheduledJobListItemViewModel : ViewModelBase
         Action deleteCallback,
         Action toggleEnabledCallback,
         Action runNowCallback,
-        Action selectCallback)
+        Action selectCallback,
+        Action viewRunsCallback)
     {
         Job = job;
         TargetDisplay = targetDisplay;
@@ -38,12 +40,14 @@ public sealed class ScheduledJobListItemViewModel : ViewModelBase
         _toggleEnabledCallback = toggleEnabledCallback;
         _runNowCallback = runNowCallback;
         _selectCallback = selectCallback;
+        _viewRunsCallback = viewRunsCallback;
 
         EditCommand = new RelayCommand(_editCallback);
         DeleteCommand = new RelayCommand(_deleteCallback);
         ToggleEnabledCommand = new RelayCommand(_toggleEnabledCallback);
         RunNowCommand = new RelayCommand(_runNowCallback);
         SelectCommand = new RelayCommand(_selectCallback);
+        ViewRunsCommand = new RelayCommand(_viewRunsCallback);
         Runs = [];
     }
 
@@ -177,6 +181,11 @@ public sealed class ScheduledJobListItemViewModel : ViewModelBase
     /// Gets the select command.
     /// </summary>
     public ICommand SelectCommand { get; }
+
+    /// <summary>
+    /// Gets the command that opens this job's complete run history.
+    /// </summary>
+    public ICommand ViewRunsCommand { get; }
 
     /// <summary>
     /// Replaces the run history collection.

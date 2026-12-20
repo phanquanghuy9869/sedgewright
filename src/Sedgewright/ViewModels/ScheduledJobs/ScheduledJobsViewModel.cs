@@ -30,6 +30,11 @@ public sealed class ScheduledJobsViewModel : ViewModelBase
     private string _statusText = string.Empty;
 
     /// <summary>
+    /// Gets or sets the callback used to restore and display an agent session in Chat.
+    /// </summary>
+    public Func<int, int, Task<UnitResult<IApplicationError>>>? OpenAgentSessionAsync { get; set; }
+
+    /// <summary>
     /// Creates the scheduled jobs page view-model.
     /// </summary>
     public ScheduledJobsViewModel(
@@ -178,7 +183,8 @@ public sealed class ScheduledJobsViewModel : ViewModelBase
                     () => _ = DeleteAsync(job.Id),
                     () => _ = ToggleEnabledAsync(job.Id),
                     () => _ = RunNowAsync(job.Id),
-                    () => _ = SelectAsync(job.Id));
+                    () => _ = SelectAsync(job.Id),
+                    () => _ = ShowRunHistoryAsync(job.Id));
                 rows.Add(row);
             }
 
@@ -207,6 +213,68 @@ public sealed class ScheduledJobsViewModel : ViewModelBase
 
     private async Task AddAsync()
         => await EditAsync(null);
+
+    private async Task ShowRunHistoryAsync(int jobId)
+    {
+        ScheduledJobListItemViewModel? row = Items.FirstOrDefault(candidate => candidate.Id == jobId);
+        if (row is null)
+        {
+            StatusText = "The selected scheduled job no longer exists.";
+            return;
+        }
+
+        try
+        {
+            await using AsyncServiceScope scope = _scopeFactory.CreateAsyncScope();
+            ScheduledJobUseCases useCases = scope.ServiceProvider.GetRequiredService<ScheduledJobUseCases>();
+            Result<List<ScheduledJobRun>, IApplicationError> result =
+                await useCases.GetRunsAsync(jobId, int.MaxValue);
+            if (result.IsFailure)
+            {
+                StatusText = string.Join(" | ", result.Error.Messages);
+                return;
+            }
+
+            List<ScheduledJobRunViewModel> runs = result.Value
+                .Select(run => new ScheduledJobRunViewModel(run))
+                .ToList();
+            ScheduledJobRunHistoryViewModel history = new(
+                row.Name,
+                runs,
+                run => OpenRunSessionAsync(row.Job, run));
+
+            await _dialogService.ShowRunHistoryAsync(history);
+        }
+        catch (Exception exception)
+        {
+            StatusText = $"Could not open run history: {exception.Message}";
+        }
+    }
+
+    private async Task<UnitResult<IApplicationError>> OpenRunSessionAsync(
+        ScheduledJob job,
+        ScheduledJobRunViewModel run)
+    {
+        if (!run.AgentSessionRecordId.HasValue)
+        {
+            return UnitResult.Failure<IApplicationError>(
+                new InvalidOperationError(["This run does not have an associated agent session."]));
+        }
+
+        if (job.TargetType != ChatTargetType.Agent)
+        {
+            return UnitResult.Failure<IApplicationError>(
+                new InvalidOperationError(["This scheduled job run is not backed by an agent session."]));
+        }
+
+        if (OpenAgentSessionAsync is null)
+        {
+            return UnitResult.Failure<IApplicationError>(
+                new InvalidOperationError(["The chat session opener is not available."]));
+        }
+
+        return await OpenAgentSessionAsync(run.AgentSessionRecordId.Value, job.TargetId);
+    }
 
     private async Task EditAsync(int? jobId)
     {

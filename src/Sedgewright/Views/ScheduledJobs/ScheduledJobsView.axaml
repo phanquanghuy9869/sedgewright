@@ -126,6 +126,9 @@
                                         <Button Content="{Binding ToggleEnabledText}"
                                                 Command="{Binding ToggleEnabledCommand}"
                                                 Classes="ghost-action" />
+                                        <Button Content="View runs"
+                                                Command="{Binding ViewRunsCommand}"
+                                                Classes="ghost-action" />
                                         <Button Content="Edit"
                                                 Command="{Binding EditCommand}"
                                                 Classes="ghost-action" />

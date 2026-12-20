@@ -14,4 +14,9 @@ public interface IScheduledJobDialogService
     /// Shows the editor and returns the save result.
     /// </summary>
     Task<UnitResult<IApplicationError>> ShowAsync(ScheduledJobEditorViewModel viewModel);
+
+    /// <summary>
+    /// Shows the complete run history for one scheduled job.
+    /// </summary>
+    Task ShowRunHistoryAsync(ScheduledJobRunHistoryViewModel viewModel);
 }

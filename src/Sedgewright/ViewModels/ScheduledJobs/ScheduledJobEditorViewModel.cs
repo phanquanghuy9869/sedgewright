@@ -533,9 +533,7 @@ public sealed class ScheduledJobEditorViewModel : ViewModelBase
     private void RefreshFilteredTargetOptions()
     {
         string filter = TargetFilter.Trim();
-        List<ScheduledJobTargetOptionViewModel> filteredOptions = TargetOptions
-            .Where(option => option.DisplayLabel.Contains(filter, StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        List<ScheduledJobTargetOptionViewModel> filteredOptions = [.. TargetOptions.Where(option => option.DisplayLabel.Contains(filter, StringComparison.OrdinalIgnoreCase))];
 
         if (_selectedTarget is not null && !filteredOptions.Contains(_selectedTarget))
         {

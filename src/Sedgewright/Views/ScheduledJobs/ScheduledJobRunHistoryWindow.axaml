@@ -1,0 +1,130 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:scheduled="using:Sedgewright.ViewModels.ScheduledJobs"
+        mc:Ignorable="d"
+        x:Class="Sedgewright.Views.ScheduledJobs.ScheduledJobRunHistoryWindow"
+        x:DataType="scheduled:ScheduledJobRunHistoryViewModel"
+        Title="{Binding JobName}"
+        Width="760"
+        Height="600"
+        MinWidth="620"
+        MinHeight="420"
+        WindowStartupLocation="CenterOwner"
+        WindowDecorations="None"
+        Background="{DynamicResource CanvasBrush}">
+    <Window.Styles>
+        <Style Selector="Button.history-close">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="MinHeight" Value="28" />
+        </Style>
+
+        <Style Selector="Button.run-history-row">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ListSeparatorBrush}" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Padding" Value="8,7" />
+            <Setter Property="MinHeight" Value="44" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+
+        <Style Selector="Button.run-history-row:pointerover">
+            <Setter Property="Background" Value="{DynamicResource ListRowHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentTintBrush}" />
+        </Style>
+    </Window.Styles>
+
+    <Border Classes="modal-surface">
+        <Grid Margin="16"
+              RowDefinitions="Auto,*,Auto"
+              RowSpacing="12">
+            <Grid ColumnDefinitions="*,Auto"
+                  ColumnSpacing="10">
+                <StackPanel x:Name="TitleDragRegion"
+                            Spacing="2">
+                    <TextBlock Text="Run history"
+                               FontSize="18"
+                               FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding JobName}"
+                               FontSize="11"
+                               Foreground="{DynamicResource MutedBrush}"
+                               TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+
+                <Button Grid.Column="1"
+                        Content="Close"
+                        Command="{Binding CloseCommand}"
+                        Classes="history-close"
+                        VerticalAlignment="Top" />
+            </Grid>
+
+            <Border Grid.Row="1"
+                    Background="{DynamicResource SurfaceBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    ClipToBounds="True">
+                <ScrollViewer VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <ItemsControl ItemsSource="{Binding Runs}"
+                                      IsVisible="{Binding HasRuns}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="scheduled:ScheduledJobRunViewModel">
+                                    <Button Command="{Binding OpenSessionCommand}"
+                                            Classes="run-history-row"
+                                            ToolTip.Tip="Open the agent session for this run">
+                                        <Grid ColumnDefinitions="84,144,72,*"
+                                              ColumnSpacing="10"
+                                              VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding StatusText}"
+                                                       FontSize="11"
+                                                       FontWeight="SemiBold"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding StartedAtText}"
+                                                       FontSize="10"
+                                                       Foreground="{DynamicResource MutedBrush}"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="2"
+                                                       Text="{Binding DurationText}"
+                                                       FontSize="10"
+                                                       Foreground="{DynamicResource MutedBrush}"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="3"
+                                                       Text="{Binding DisplayText}"
+                                                       FontSize="10"
+                                                       Foreground="{DynamicResource MutedBrush}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       TextWrapping="NoWrap"
+                                                       VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock Text="No runs have been recorded for this job."
+                                   IsVisible="{Binding HasNoRuns}"
+                                   Margin="12"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource MutedBrush}" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+
+            <TextBlock Grid.Row="2"
+                       Text="{Binding StatusText}"
+                       IsVisible="{Binding HasStatusText}"
+                       FontSize="10"
+                       Foreground="{DynamicResource MutedBrush}"
+                       TextWrapping="Wrap" />
+        </Grid>
+    </Border>
+</Window>
