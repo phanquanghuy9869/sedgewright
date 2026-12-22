@@ -20,13 +20,13 @@ public sealed class ChatTargetDialogService(
     ISharedState sharedState,
     IAgentDefinitionRepository agentDefinitionRepository,
     IAgentSessionRepository agentSessionRepository,
-    IChatSessionService chatSessionService) : IChatTargetDialogService
+    IAgentSessionCoordinator agentSessionCoordinator) : IChatTargetDialogService
 {
     private readonly IChatTargetCatalogService _catalogService = catalogService;
     private readonly ISharedState _sharedState = sharedState;
     private readonly IAgentDefinitionRepository _agentDefinitionRepository = agentDefinitionRepository;
     private readonly IAgentSessionRepository _agentSessionRepository = agentSessionRepository;
-    private readonly IChatSessionService _chatSessionService = chatSessionService;
+    private readonly IAgentSessionCoordinator _agentSessionCoordinator = agentSessionCoordinator;
 
     /// <inheritdoc />
     public async Task<IChatTarget?> ShowAsync(IChatTarget? selectedTarget = null)
@@ -60,7 +60,7 @@ public sealed class ChatTargetDialogService(
                 _sharedState,
                 agentDefinition,
                 _agentSessionRepository,
-                _chatSessionService);
+                _agentSessionCoordinator);
             await sessionViewModel.LoadAsync();
 
             AgentSessionPickerWindow sessionWindow = new()

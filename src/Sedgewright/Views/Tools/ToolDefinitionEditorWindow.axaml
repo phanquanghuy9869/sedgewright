@@ -98,7 +98,7 @@
                               PlaceholderText="{Binding WorkflowOptionsText}"
                               HorizontalAlignment="Stretch">
                         <ComboBox.ItemTemplate>
-                            <DataTemplate x:DataType="models:OrchestrationListItemSnapshot">
+                            <DataTemplate x:DataType="models:OrchestrationSnapshot">
                                 <TextBlock Text="{Binding DisplayLabel}" />
                             </DataTemplate>
                         </ComboBox.ItemTemplate>

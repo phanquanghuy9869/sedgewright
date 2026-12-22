@@ -169,8 +169,6 @@ public sealed class SettingsViewModelUpdateTests
 
         public ObservableCollection<AgentDefinitionSnapshot> Agents { get; } = [];
 
-        public Maybe<AgentRuntime> AgentRuntime => Maybe<AgentRuntime>.None;
-
         public ObservableCollection<AgentSessionSnapshot> AgentSessions { get; } = [];
 
         public ObservableCollection<OrchestrationSnapshot> Orchestrations { get; } = [];
@@ -183,9 +181,6 @@ public sealed class SettingsViewModelUpdateTests
         public void SetAgentSessions(IEnumerable<AgentSessionSnapshot> agentSessions)
         {
         }
-
-        public Task SetAgentRuntimeAsync(AgentRuntime agentRuntime)
-            => Task.CompletedTask;
 
         public Task RefreshOrchestrationsAsync(CancellationToken cancellationToken = default)
             => Task.CompletedTask;
@@ -201,7 +196,5 @@ public sealed class SettingsViewModelUpdateTests
             CancellationToken cancellationToken = default)
             => Task.CompletedTask;
 
-        public ValueTask DisposeAsync()
-            => ValueTask.CompletedTask;
     }
 }

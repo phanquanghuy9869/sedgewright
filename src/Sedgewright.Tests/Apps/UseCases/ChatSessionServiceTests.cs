@@ -63,7 +63,6 @@ public sealed class ChatSessionServiceTests
         {
             Assert.That(result.IsSuccess, Is.True);
             Assert.That(result.Value, Is.SameAs(workflow));
-            Assert.That(sharedState.AgentRuntime.HasValue, Is.False);
         }
     }
 
@@ -90,7 +89,6 @@ public sealed class ChatSessionServiceTests
         {
             Assert.That(result.IsFailure, Is.True);
             Assert.That(result.Error.Messages, Does.Contain("The previously selected agent has no saved session to resume."));
-            Assert.That(sharedState.AgentRuntime.HasValue, Is.False);
         }
     }
 
@@ -100,7 +98,7 @@ public sealed class ChatSessionServiceTests
         => new(
             sharedState,
             new FakeChatTargetCatalogService(targets),
-            new FakeAgentDefinitionRepository(),
+            new FakeAgentSessionCoordinator(),
             new FakeAgentSessionRepository());
 
     private sealed class FakeChatTargetCatalogService(IReadOnlyList<IChatTarget> targets)
@@ -108,39 +106,6 @@ public sealed class ChatSessionServiceTests
     {
         public Task<IReadOnlyList<IChatTarget>> GetTargetsAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(targets);
-    }
-
-    private sealed class FakeAgentDefinitionRepository : IAgentDefinitionRepository
-    {
-        public Task<List<AgentDefinition>> GetAllAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult(new List<AgentDefinition>());
-
-        public Task<AgentDefinition?> GetAsync(int id, CancellationToken cancellationToken = default)
-            => Task.FromResult<AgentDefinition?>(null);
-
-        public Task<bool> NameExistsAsync(
-            string name,
-            int? excludeId = null,
-            CancellationToken cancellationToken = default)
-            => Task.FromResult(false);
-
-        public Task<bool> HasReferencesAsync(int id, CancellationToken cancellationToken = default)
-            => Task.FromResult(false);
-
-        public void Create(AgentDefinition definition)
-        {
-        }
-
-        public void Update(AgentDefinition definition)
-        {
-        }
-
-        public void Delete(AgentDefinition definition)
-        {
-        }
-
-        public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult(0);
     }
 
     private sealed class FakeAgentSessionRepository : IAgentSessionRepository
@@ -167,6 +132,31 @@ public sealed class ChatSessionServiceTests
             => Task.FromResult(0);
     }
 
+    private sealed class FakeAgentSessionCoordinator : IAgentSessionCoordinator
+    {
+        public Maybe<AgentRuntime> ActiveAgentRuntime => Maybe<AgentRuntime>.None;
+
+        public Task<UnitResult<IApplicationError>> CreateNewAgentSessionAsync(
+            AgentDefinition agentDefinition,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(UnitResult.Success<IApplicationError>());
+
+        public Task<Result<AgentRuntime, IApplicationError>> RestoreAgentSessionAsync(
+            int sessionId,
+            int agentDefinitionId,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(Result.Failure<AgentRuntime, IApplicationError>(
+                new InvalidOperationError(["Fake session restoration is not configured."])));
+
+        public Task<UnitResult<IApplicationError>> PersistActiveAgentSessionAsync(
+            AgentRuntime runtime,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(UnitResult.Success<IApplicationError>());
+
+        public ValueTask DisposeAsync()
+            => ValueTask.CompletedTask;
+    }
+
     private sealed class FakeSharedState(ApplicationSettings settings) : ISharedState
     {
         private ApplicationSettings _applicationSettings = settings;
@@ -181,8 +171,6 @@ public sealed class ChatSessionServiceTests
 
         public ObservableCollection<AgentDefinitionSnapshot> Agents { get; } = [];
 
-        public Maybe<AgentRuntime> AgentRuntime => Maybe<AgentRuntime>.None;
-
         public ObservableCollection<AgentSessionSnapshot> AgentSessions { get; } = [];
 
         public ObservableCollection<OrchestrationSnapshot> Orchestrations { get; } = [];
@@ -195,9 +183,6 @@ public sealed class ChatSessionServiceTests
         public void SetAgentSessions(IEnumerable<AgentSessionSnapshot> agentSessions)
         {
         }
-
-        public Task SetAgentRuntimeAsync(AgentRuntime agentRuntime)
-            => Task.CompletedTask;
 
         public Task RefreshOrchestrationsAsync(CancellationToken cancellationToken = default)
             => Task.CompletedTask;
@@ -216,7 +201,5 @@ public sealed class ChatSessionServiceTests
             return Task.CompletedTask;
         }
 
-        public ValueTask DisposeAsync()
-            => ValueTask.CompletedTask;
     }
 }

@@ -22,7 +22,7 @@ public sealed class AgentSessionPickerViewModel : ViewModelBase
     private readonly AsyncRelayCommand _createNewSessionCommand;
     private readonly RelayCommand _cancelCommand;
     private readonly IAgentSessionRepository _agentSessionRepository;
-    private readonly IChatSessionService _chatSessionService;
+    private readonly IAgentSessionCoordinator _agentSessionCoordinator;
     private string _statusText = string.Empty;
     private bool _isLoading;
 
@@ -38,12 +38,12 @@ public sealed class AgentSessionPickerViewModel : ViewModelBase
         ISharedState sharedState,
         AgentDefinition agentDefinition,
         IAgentSessionRepository agentSessionRepository,
-        IChatSessionService chatSessionService)
+        IAgentSessionCoordinator agentSessionCoordinator)
     {
         _sharedState = sharedState;
         _agentDefinition = agentDefinition;
         _agentSessionRepository = agentSessionRepository;
-        _chatSessionService = chatSessionService;
+        _agentSessionCoordinator = agentSessionCoordinator;
 
         VisibleSessions = [];
 
@@ -205,23 +205,20 @@ public sealed class AgentSessionPickerViewModel : ViewModelBase
         }
 
         IsLoading = true;
-        AgentRuntime? runtime = null;
-        bool ownershipTransferred = false;
 
         try
         {
             StatusText = $"Creating a new session for {_agentDefinition.Name}...";
-            UnitResult<IApplicationError> createResult = await _chatSessionService.CreateNewAgentSessionAsync(_agentDefinition);
+            UnitResult<IApplicationError> createResult = await _agentSessionCoordinator.CreateNewAgentSessionAsync(_agentDefinition);
             if (createResult.IsFailure)
             {
                 StatusText = string.Join(" | ", createResult.Error.Messages);
                 return;
             }
 
-            runtime = _sharedState.AgentRuntime.HasValue
-                ? _sharedState.AgentRuntime.Value
+            AgentRuntime runtime = _agentSessionCoordinator.ActiveAgentRuntime.HasValue
+                ? _agentSessionCoordinator.ActiveAgentRuntime.Value
                 : throw new InvalidOperationException("The new agent session was not activated.");
-            ownershipTransferred = true;
             CloseRequested?.Invoke(runtime);
         }
         catch (Exception exception)
@@ -230,11 +227,6 @@ public sealed class AgentSessionPickerViewModel : ViewModelBase
         }
         finally
         {
-            if (!ownershipTransferred && runtime is not null)
-            {
-                await runtime.DisposeAsync();
-            }
-
             IsLoading = false;
         }
     }
@@ -249,21 +241,16 @@ public sealed class AgentSessionPickerViewModel : ViewModelBase
         IsLoading = true;
         StatusText = $"Restoring {session.DisplayLabel}...";
 
-        AgentRuntime? runtime = null;
-        bool ownershipTransferred = false;
-
         try
         {
             Result<AgentRuntime, IApplicationError> restoreResult =
-                await _chatSessionService.RestoreAgentSessionAsync(session.Id, _agentDefinition.Id);
+                await _agentSessionCoordinator.RestoreAgentSessionAsync(session.Id, _agentDefinition.Id);
             if (restoreResult.IsFailure)
             {
                 StatusText = string.Join(" | ", restoreResult.Error.Messages);
                 return;
             }
-            runtime = restoreResult.Value;
-            ownershipTransferred = true;
-            CloseRequested?.Invoke(runtime);
+            CloseRequested?.Invoke(restoreResult.Value);
         }
         catch (Exception exception)
         {
@@ -271,11 +258,6 @@ public sealed class AgentSessionPickerViewModel : ViewModelBase
         }
         finally
         {
-            if (!ownershipTransferred && runtime is not null)
-            {
-                await runtime.DisposeAsync();
-            }
-
             IsLoading = false;
         }
     }
@@ -322,8 +304,8 @@ public sealed class AgentSessionPickerViewModel : ViewModelBase
     }
 
     private bool IsActiveSession(AgentSessionSnapshot session)
-        => _sharedState.AgentRuntime.HasValue
-            && _sharedState.AgentRuntime.Value.AgentRecordId == session.Id;
+        => _agentSessionCoordinator.ActiveAgentRuntime.HasValue
+            && _agentSessionCoordinator.ActiveAgentRuntime.Value.AgentRecordId == session.Id;
 
     private void CancelSelection()
         => CloseRequested?.Invoke(null);

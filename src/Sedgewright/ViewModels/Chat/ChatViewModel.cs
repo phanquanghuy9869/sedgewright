@@ -25,6 +25,7 @@ public sealed class ChatViewModel : ViewModelBase
 
     private readonly IChatTargetDialogService _chatTargetDialogService;
     private readonly IChatSessionService _chatSessionService;
+    private readonly IAgentSessionCoordinator _agentSessionCoordinator;
     private readonly IChatTargetCatalogService? _chatTargetCatalog;
     private readonly IChatService _chatService;
     private readonly ILogger<ChatViewModel> _logger;
@@ -52,12 +53,14 @@ public sealed class ChatViewModel : ViewModelBase
     public ChatViewModel(
         IChatTargetDialogService chatTargetDialogService,
         IChatSessionService chatSessionService,
+        IAgentSessionCoordinator agentSessionCoordinator,
         IChatTargetCatalogService? chatTargetCatalog,
         IChatService chatService,
         ILogger<ChatViewModel> logger)
     {
         _chatTargetDialogService = chatTargetDialogService;
         _chatSessionService = chatSessionService;
+        _agentSessionCoordinator = agentSessionCoordinator;
         _chatTargetCatalog = chatTargetCatalog;
         _chatService = chatService;
         _logger = logger;
@@ -82,11 +85,13 @@ public sealed class ChatViewModel : ViewModelBase
     public ChatViewModel(
         IChatTargetDialogService chatTargetDialogService,
         IChatSessionService chatSessionService,
+        IAgentSessionCoordinator agentSessionCoordinator,
         IChatService chatService,
         ILogger<ChatViewModel> logger)
         : this(
             chatTargetDialogService,
             chatSessionService,
+            agentSessionCoordinator,
             null,
             chatService,
             logger)
@@ -313,7 +318,7 @@ public sealed class ChatViewModel : ViewModelBase
             }
 
             Result<AgentRuntime, IApplicationError> restoreResult =
-                await _chatSessionService.RestoreAgentSessionAsync(sessionId, agentDefinitionId);
+                await _agentSessionCoordinator.RestoreAgentSessionAsync(sessionId, agentDefinitionId);
             if (restoreResult.IsFailure)
             {
                 return UnitResult.Failure<IApplicationError>(restoreResult.Error);
@@ -432,7 +437,7 @@ public sealed class ChatViewModel : ViewModelBase
             if (selectedTarget is AgentDefinition agentDefinition)
             {
                 UnitResult<IApplicationError> createResult =
-                    await _chatSessionService.CreateNewAgentSessionAsync(agentDefinition, cancellationToken);
+                    await _agentSessionCoordinator.CreateNewAgentSessionAsync(agentDefinition, cancellationToken);
                 if (createResult.IsFailure)
                 {
                     StatusText = string.Join(" | ", createResult.Error.Messages);

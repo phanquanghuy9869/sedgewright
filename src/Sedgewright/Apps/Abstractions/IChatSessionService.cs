@@ -24,18 +24,4 @@ public interface IChatSessionService
         IChatTarget? target,
         CancellationToken cancellationToken = default);
 
-    /// <summary>
-    /// Creates a new persisted session for an agent and makes it the active shared runtime.
-    /// </summary>
-    Task<UnitResult<IApplicationError>> CreateNewAgentSessionAsync(
-        AgentDefinition agentDefinition,
-        CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Restores a persisted agent session and makes it the active shared runtime.
-    /// </summary>
-    Task<Result<AgentRuntime, IApplicationError>> RestoreAgentSessionAsync(
-        int sessionId,
-        int agentDefinitionId,
-        CancellationToken cancellationToken = default);
 }

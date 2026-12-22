@@ -1,13 +1,10 @@
 using System;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using CSharpFunctionalExtensions;
-using Microsoft.Agents.AI;
 using Sedgewright.Apps.Abstractions;
 using Sedgewright.Entities;
-using Sedgewright.Infras.MAF.Extensions;
 using Sedgewright.Models;
 
 namespace Sedgewright.Apps.UseCases;
@@ -18,12 +15,12 @@ namespace Sedgewright.Apps.UseCases;
 public sealed class ChatSessionService(
     ISharedState sharedState,
     IChatTargetCatalogService targetCatalogService,
-    IAgentDefinitionRepository agentDefinitionRepository,
+    IAgentSessionCoordinator agentSessionCoordinator,
     IAgentSessionRepository agentSessionRepository) : IChatSessionService
 {
     private readonly ISharedState _sharedState = sharedState;
     private readonly IChatTargetCatalogService _targetCatalogService = targetCatalogService;
-    private readonly IAgentDefinitionRepository _agentDefinitionRepository = agentDefinitionRepository;
+    private readonly IAgentSessionCoordinator _agentSessionCoordinator = agentSessionCoordinator;
     private readonly IAgentSessionRepository _agentSessionRepository = agentSessionRepository;
 
     /// <inheritdoc />
@@ -66,7 +63,7 @@ public sealed class ChatSessionService(
                     new InvalidOperationError(["The previously selected agent has no saved session to resume."]));
             }
 
-            Result<AgentRuntime, IApplicationError> restoreResult = await RestoreAgentSessionAsync(
+            Result<AgentRuntime, IApplicationError> restoreResult = await _agentSessionCoordinator.RestoreAgentSessionAsync(
                 sessionId,
                 agentDefinition.Id,
                 cancellationToken);
@@ -95,13 +92,14 @@ public sealed class ChatSessionService(
         int? sessionId = null;
         if (target is AgentDefinition agentDefinition)
         {
-            if (!_sharedState.AgentRuntime.HasValue || _sharedState.AgentRuntime.Value.AgentRecordId == 0)
+            Maybe<AgentRuntime> activeRuntime = _agentSessionCoordinator.ActiveAgentRuntime;
+            if (!activeRuntime.HasValue || activeRuntime.Value.AgentRecordId == 0)
             {
                 return UnitResult.Failure<IApplicationError>(
                     new InvalidOperationError(["The selected agent has no active persisted session."]));
             }
 
-            sessionId = _sharedState.AgentRuntime.Value.AgentRecordId;
+            sessionId = activeRuntime.Value.AgentRecordId;
             AgentSessionRecord? activeSession = await _agentSessionRepository.GetAsync(sessionId.Value, cancellationToken);
             if (activeSession is null || activeSession.AgentDefinitionId != agentDefinition.Id)
             {
@@ -122,114 +120,5 @@ public sealed class ChatSessionService(
 
         await _sharedState.SaveApplicationSettingsAsync(updatedSettings, cancellationToken);
         return UnitResult.Success<IApplicationError>();
-    }
-
-    /// <inheritdoc />
-    public async Task<UnitResult<IApplicationError>> CreateNewAgentSessionAsync(
-        AgentDefinition agentDefinition,
-        CancellationToken cancellationToken = default)
-    {
-        AgentDefinition? currentDefinition = await _agentDefinitionRepository.GetAsync(
-            agentDefinition.Id,
-            cancellationToken);
-        if (currentDefinition is null)
-        {
-            return UnitResult.Failure<IApplicationError>(
-                new InvalidOperationError(["The selected agent is no longer available."]));
-        }
-
-        Result<AgentRuntime, IApplicationError> buildResult = await AIAgent.From(currentDefinition, cancellationToken);
-        if (buildResult.IsFailure)
-        {
-            return UnitResult.Failure<IApplicationError>(buildResult.Error);
-        }
-
-        AgentRuntime runtime = buildResult.Value;
-        bool ownershipTransferred = false;
-        try
-        {
-            JsonElement serializedSession = await runtime.Agent
-                .SerializeSessionAsync(runtime.AgentSession, cancellationToken: cancellationToken);
-            DateTime now = DateTime.UtcNow;
-            AgentSessionRecord record = new()
-            {
-                AgentDefinitionId = currentDefinition.Id,
-                Summary = $"Last used at {now:u}",
-                SerializedSessionJson = serializedSession.GetRawText(),
-                CreatedAtUtc = now,
-                LastUsedAtUtc = now,
-            };
-
-            _agentSessionRepository.Create(record);
-            await _agentSessionRepository.SaveChangesAsync(cancellationToken);
-            runtime.SetAgentRecordId(record.Id);
-            await _sharedState.SetAgentRuntimeAsync(runtime);
-            ownershipTransferred = true;
-            return UnitResult.Success<IApplicationError>();
-        }
-        finally
-        {
-            if (!ownershipTransferred)
-            {
-                await runtime.DisposeAsync();
-            }
-        }
-    }
-
-    /// <inheritdoc />
-    public async Task<Result<AgentRuntime, IApplicationError>> RestoreAgentSessionAsync(
-        int sessionId,
-        int agentDefinitionId,
-        CancellationToken cancellationToken = default)
-    {
-        AgentSessionRecord? sessionRecord = await _agentSessionRepository.GetAsync(sessionId, cancellationToken);
-        if (sessionRecord is null)
-        {
-            return Result.Failure<AgentRuntime, IApplicationError>(
-                new InvalidOperationError(["The saved agent session is no longer available."]));
-        }
-
-        if (sessionRecord.AgentDefinitionId != agentDefinitionId)
-        {
-            return Result.Failure<AgentRuntime, IApplicationError>(
-                new InvalidOperationError(["The saved session does not belong to the selected agent."]));
-        }
-
-        AgentDefinition? agentDefinition = await _agentDefinitionRepository.GetAsync(
-            sessionRecord.AgentDefinitionId,
-            cancellationToken);
-        if (agentDefinition is null)
-        {
-            return Result.Failure<AgentRuntime, IApplicationError>(
-                new InvalidOperationError(["The agent definition for the saved session is no longer available."]));
-        }
-
-        Result<AgentRuntime, IApplicationError> buildResult = await AIAgent.From(agentDefinition, cancellationToken);
-        if (buildResult.IsFailure)
-        {
-            return buildResult;
-        }
-
-        AgentRuntime runtime = buildResult.Value;
-        bool ownershipTransferred = false;
-        try
-        {
-            using JsonDocument serializedSession = JsonDocument.Parse(sessionRecord.SerializedSessionJson);
-            AgentSession restoredSession = await runtime.Agent.DeserializeSessionAsync(
-                serializedSession.RootElement,
-                cancellationToken: cancellationToken);
-            runtime.SetAgentRecordId(sessionRecord.Id);
-            runtime.SetAgentSession(restoredSession);
-            await _sharedState.SetAgentRuntimeAsync(runtime);
-            ownershipTransferred = true;
-            return Result.Success<AgentRuntime, IApplicationError>(runtime);
-        }
-        finally
-        {
-            if (!ownershipTransferred)
-            {
-                await runtime.DisposeAsync();
-            }
-        }
     }
 }

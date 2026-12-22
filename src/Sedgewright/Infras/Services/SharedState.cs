@@ -7,11 +7,8 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Threading;
-using CSharpFunctionalExtensions;
-using Microsoft.Agents.AI;
 using Sedgewright.Apps.Abstractions;
 using Sedgewright.Entities;
-using Sedgewright.Infras.MAF.Extensions;
 using Sedgewright.Models;
 
 namespace Sedgewright.Infras.Services;
@@ -30,16 +27,11 @@ public sealed class SharedState(
     private readonly ILLMProviderRepository _providerRepository = providerRepository;
     private readonly IApplicationSettingsRepository _applicationSettingsRepository = applicationSettingsRepository;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
-    private readonly SemaphoreSlim _agentRuntimeLock = new(1, 1);
     private readonly SharedAgentCollection _agents = [];
     private readonly SharedAgentSessionCollection _agentSessions = [];
     private readonly SharedOrchestrationCollection _orchestrations = [];
     private readonly SharedProviderCollection _providers = [];
     private ApplicationSettings? _applicationSettings;
-    private AgentRuntime? _agentRuntime;
-    private bool _disposed;
-
-    public Maybe<AgentRuntime> AgentRuntime => _agentRuntime;
 
     /// <inheritdoc />
     public ApplicationSettings? ApplicationSettings => _applicationSettings;
@@ -75,62 +67,6 @@ public sealed class SharedState(
         finally
         {
             _refreshLock.Release();
-        }
-    }
-
-    /// <inheritdoc />
-    public async Task SetAgentRuntimeAsync(AgentRuntime agentRuntime)
-    {
-        ArgumentNullException.ThrowIfNull(agentRuntime);
-
-        await _agentRuntimeLock.WaitAsync().ConfigureAwait(false);
-
-        try
-        {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-
-            if (ReferenceEquals(_agentRuntime, agentRuntime))
-            {
-                return;
-            }
-
-            AgentRuntime? previousRuntime = _agentRuntime;
-            _agentRuntime = agentRuntime;
-
-            if (previousRuntime is not null)
-            {
-                await previousRuntime.DisposeAsync().ConfigureAwait(false);
-            }
-        }
-        finally
-        {
-            _agentRuntimeLock.Release();
-        }
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _agentRuntimeLock.WaitAsync().ConfigureAwait(false);
-
-        try
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            _disposed = true;
-            AgentRuntime? runtime = _agentRuntime;
-            _agentRuntime = null;
-
-            if (runtime is not null)
-            {
-                await runtime.DisposeAsync().ConfigureAwait(false);
-            }
-        }
-        finally
-        {
-            _agentRuntimeLock.Release();
         }
     }
 

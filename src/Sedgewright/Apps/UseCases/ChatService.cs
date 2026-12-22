@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using CSharpFunctionalExtensions;
@@ -23,8 +22,7 @@ public sealed class ChatService(
     IGroupChatOrchestrationRepository groupChatOrchestrationRepository,
     IMagenticOrchestrationRepository magenticOrchestrationRepository,
     IHandoffOrchestrationRepository handoffOrchestrationRepository,
-    IAgentSessionRepository agentSessionRepository,
-    ISharedState sharedState,
+    IAgentSessionCoordinator agentSessionCoordinator,
     AgentChatUseCases agentChatUseCases,
     OrchestrationUseCases orchestrationUseCases) : IChatService
 {
@@ -34,8 +32,7 @@ public sealed class ChatService(
     private readonly IGroupChatOrchestrationRepository _groupChatOrchestrationRepository = groupChatOrchestrationRepository;
     private readonly IMagenticOrchestrationRepository _magenticOrchestrationRepository = magenticOrchestrationRepository;
     private readonly IHandoffOrchestrationRepository _handoffOrchestrationRepository = handoffOrchestrationRepository;
-    private readonly IAgentSessionRepository _agentSessionRepository = agentSessionRepository;
-    private readonly ISharedState _sharedState = sharedState;
+    private readonly IAgentSessionCoordinator _agentSessionCoordinator = agentSessionCoordinator;
     private readonly AgentChatUseCases _agentChatUseCases = agentChatUseCases;
     private readonly OrchestrationUseCases _orchestrationUseCases = orchestrationUseCases;
 
@@ -56,12 +53,12 @@ public sealed class ChatService(
 
         if (resolvedTarget.IsAgent(out _))
         {
-            if (!_sharedState.AgentRuntime.HasValue)
+            if (!_agentSessionCoordinator.ActiveAgentRuntime.HasValue)
             {
                 return new InvalidOperationError(["Agent chat requires an active session."]);
             }
 
-            AgentRuntime activeRuntime = _sharedState.AgentRuntime.Value;
+            AgentRuntime activeRuntime = _agentSessionCoordinator.ActiveAgentRuntime.Value;
             List<ChatMessage> messages = [new(ChatRole.User, prompt)];
 
             UnitResult<IApplicationError> result = await _agentChatUseCases.Execute(
@@ -75,21 +72,13 @@ public sealed class ChatService(
 
             if (result.IsSuccess)
             {
-                AgentSessionRecord? sessionRecord = await _agentSessionRepository.GetAsync(activeRuntime.AgentRecordId, cancellationToken).ConfigureAwait(false);
-                if (sessionRecord is null)
-                {
-                    return new InvalidOperationError(["Agent session is no longer available."]);
-                }
-
-                JsonElement serializedSession = await activeRuntime.Agent
-                    .SerializeSessionAsync(activeRuntime.AgentSession, cancellationToken: cancellationToken)
+                UnitResult<IApplicationError> persistResult = await _agentSessionCoordinator
+                    .PersistActiveAgentSessionAsync(activeRuntime, cancellationToken)
                     .ConfigureAwait(false);
-
-                sessionRecord.SerializedSessionJson = serializedSession.GetRawText();
-                sessionRecord.LastUsedAtUtc = DateTime.UtcNow;
-
-                _agentSessionRepository.Update(sessionRecord);
-                await _agentSessionRepository.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+                if (persistResult.IsFailure)
+                {
+                    return persistResult;
+                }
             }
 
             return result;
@@ -126,12 +115,12 @@ public sealed class ChatService(
             return Result.Failure<List<MessageModel>, IApplicationError>(new InvalidOperationError(["Selected chat target is no longer available."]));
         }
 
-        if (!_sharedState.AgentRuntime.HasValue)
+        if (!_agentSessionCoordinator.ActiveAgentRuntime.HasValue)
         {
             return Result.Failure<List<MessageModel>, IApplicationError>(new InvalidOperationError(["Agent chat requires an active session."]));
         }
 
-        AgentRuntime activeRuntime = _sharedState.AgentRuntime.Value;
+        AgentRuntime activeRuntime = _agentSessionCoordinator.ActiveAgentRuntime.Value;
         Result<IReadOnlyCollection<ChatMessage>, IApplicationError> messagesResult = await activeRuntime
             .GetMessages(cancellationToken)
             .ConfigureAwait(false);

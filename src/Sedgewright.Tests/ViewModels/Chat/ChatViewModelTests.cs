@@ -382,8 +382,11 @@ public sealed class ChatViewModelTests
     public void NewSessionCommand_CreatesAgentSessionAndResetsChatScreen()
     {
         FakeChatSessionService sessionService = new();
-        ChatViewModel viewModel = CreateViewModel(new FakeChatService(
-            () => Task.FromResult(UnitResult.Success<IApplicationError>())), sessionService);
+        FakeAgentSessionCoordinator coordinator = new();
+        ChatViewModel viewModel = CreateViewModel(
+            new FakeChatService(() => Task.FromResult(UnitResult.Success<IApplicationError>())),
+            sessionService,
+            coordinator);
         viewModel.TimelineItems.Add(ChatTimelineItem.ForMessage(
             new MessageModel(true, "Old prompt", DateTime.UtcNow)));
 
@@ -391,7 +394,7 @@ public sealed class ChatViewModelTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(sessionService.CreatedAgentDefinitionIds, Is.EqualTo([1]));
+            Assert.That(coordinator.CreatedAgentDefinitionIds, Is.EqualTo([1]));
             Assert.That(sessionService.SavedTarget, Is.SameAs(viewModel.SelectedChatTarget));
             Assert.That(viewModel.InputText, Is.Empty);
             Assert.That(viewModel.TimelineItems, Has.Count.EqualTo(1));
@@ -434,6 +437,7 @@ public sealed class ChatViewModelTests
         ChatViewModel viewModel = new(
             new FakeChatTargetDialogService(),
             sessionService,
+            new FakeAgentSessionCoordinator(),
             new FakeChatService(() => Task.FromResult(UnitResult.Success<IApplicationError>())),
             NullLogger<ChatViewModel>.Instance);
 
@@ -454,6 +458,7 @@ public sealed class ChatViewModelTests
         ChatViewModel viewModel = new(
             new FakeChatTargetDialogService(),
             sessionService,
+            new FakeAgentSessionCoordinator(),
             new FakeChatService(() => Task.FromResult(UnitResult.Success<IApplicationError>())),
             NullLogger<ChatViewModel>.Instance)
         {
@@ -467,7 +472,6 @@ public sealed class ChatViewModelTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(sessionService.CreatedAgentDefinitionIds, Is.Empty);
             Assert.That(sessionService.SavedTarget, Is.SameAs(workflow));
             Assert.That(viewModel.SelectedChatTarget, Is.SameAs(workflow));
             Assert.That(viewModel.InputText, Is.Empty);
@@ -477,13 +481,20 @@ public sealed class ChatViewModelTests
     }
 
     private static ChatViewModel CreateViewModel(IChatService chatService)
-        => CreateViewModel(chatService, new FakeChatSessionService());
+        => CreateViewModel(chatService, new FakeChatSessionService(), new FakeAgentSessionCoordinator());
 
     private static ChatViewModel CreateViewModel(IChatService chatService, IChatSessionService chatSessionService)
+        => CreateViewModel(chatService, chatSessionService, new FakeAgentSessionCoordinator());
+
+    private static ChatViewModel CreateViewModel(
+        IChatService chatService,
+        IChatSessionService chatSessionService,
+        IAgentSessionCoordinator agentSessionCoordinator)
     {
         ChatViewModel viewModel = new(
             new FakeChatTargetDialogService(),
             chatSessionService,
+            agentSessionCoordinator,
             chatService,
             NullLogger<ChatViewModel>.Instance)
         {
@@ -501,8 +512,6 @@ public sealed class ChatViewModelTests
 
     private sealed class FakeChatSessionService : IChatSessionService
     {
-        public List<int> CreatedAgentDefinitionIds { get; } = [];
-
         public IChatTarget? RestoredTarget { get; init; }
 
         public IChatTarget? SavedTarget { get; private set; }
@@ -518,6 +527,13 @@ public sealed class ChatViewModelTests
             SavedTarget = target;
             return Task.FromResult(UnitResult.Success<IApplicationError>());
         }
+    }
+
+    private sealed class FakeAgentSessionCoordinator : IAgentSessionCoordinator
+    {
+        public List<int> CreatedAgentDefinitionIds { get; } = [];
+
+        public Maybe<AgentRuntime> ActiveAgentRuntime => Maybe<AgentRuntime>.None;
 
         public Task<UnitResult<IApplicationError>> CreateNewAgentSessionAsync(
             AgentDefinition agentDefinition,
@@ -533,6 +549,14 @@ public sealed class ChatViewModelTests
             CancellationToken cancellationToken = default)
             => Task.FromResult(Result.Failure<AgentRuntime, IApplicationError>(
                 new InvalidOperationError(["Fake session restoration is not configured."])));
+
+        public Task<UnitResult<IApplicationError>> PersistActiveAgentSessionAsync(
+            AgentRuntime runtime,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(UnitResult.Success<IApplicationError>());
+
+        public ValueTask DisposeAsync()
+            => ValueTask.CompletedTask;
     }
 
     private sealed class FakeChatTargetDialogService : IChatTargetDialogService

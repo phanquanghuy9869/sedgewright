@@ -3,8 +3,6 @@ using System.Collections.ObjectModel;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using CSharpFunctionalExtensions;
-using Microsoft.Agents.AI;
 using Sedgewright.Entities;
 using Sedgewright.Models;
 
@@ -13,7 +11,7 @@ namespace Sedgewright.Apps.Abstractions;
 /// <summary>
 /// Exposes shared application state that can be reused across unrelated pages and features.
 /// </summary>
-public interface ISharedState : IAsyncDisposable
+public interface ISharedState
 {
     /// <summary>
     /// Gets the shared application settings loaded from persistent storage.
@@ -29,7 +27,6 @@ public interface ISharedState : IAsyncDisposable
     /// Gets the shared agent collection currently used by the chat picker.
     /// </summary>
     ObservableCollection<AgentDefinitionSnapshot> Agents { get; }
-    Maybe<AgentRuntime> AgentRuntime { get; }
 
     /// <summary>
     /// Gets the shared agent session collection currently used by the session chooser.
@@ -45,11 +42,6 @@ public interface ISharedState : IAsyncDisposable
     /// Sets the shared agent session collection from caller-provided snapshots.
     /// </summary>
     void SetAgentSessions(IEnumerable<AgentSessionSnapshot> agentSessions);
-
-    /// <summary>
-    /// Stores a new current agent runtime and disposes the previous runtime.
-    /// </summary>
-    Task SetAgentRuntimeAsync(AgentRuntime agentRuntime);
 
     /// <summary>
     /// Gets the shared orchestration collection currently used by the chat picker.

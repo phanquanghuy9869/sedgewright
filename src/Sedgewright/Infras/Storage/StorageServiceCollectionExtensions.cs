@@ -45,6 +45,7 @@ public static class StorageServiceCollectionExtensions
         services.AddScoped<IOrchestrationQueryRepository, OrchestrationQueryRepository>();
         services.AddScoped<IScheduledJobRepository, ScheduledJobRepository>();
         services.AddSingleton<ISharedState, SharedState>();
+        services.AddSingleton<IAgentSessionCoordinator, AgentSessionCoordinator>();
         services.AddSingleton<IAgentChatExecutionStrategy, AgentChatExecutionStrategy>();
         services.AddSingleton<AgentChatUseCases>();
         services.AddSingleton<IChatService, ChatService>();
