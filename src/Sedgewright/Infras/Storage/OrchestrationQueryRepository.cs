@@ -25,12 +25,12 @@ public sealed class OrchestrationQueryRepository(
     private readonly IHandoffOrchestrationRepository _handoffRepository = handoffRepository;
 
     /// <inheritdoc />
-    public async Task<List<OrchestrationListItemSnapshot>> GetAllAsync(CancellationToken cancellationToken = default)
+    public async Task<List<OrchestrationSnapshot>> GetAllAsync(CancellationToken cancellationToken = default)
     {
-        List<OrchestrationListItemSnapshot> items = [];
+        List<OrchestrationSnapshot> items = [];
 
         items.AddRange((await _sequentialRepository.GetAllAsync(cancellationToken))
-            .Select(orchestration => new OrchestrationListItemSnapshot(
+            .Select(orchestration => new OrchestrationSnapshot(
                 orchestration.Id,
                 OrchestrationKind.Sequential,
                 orchestration.Name,
@@ -38,7 +38,7 @@ public sealed class OrchestrationQueryRepository(
                 $"{orchestration.Steps.Count} steps")));
 
         items.AddRange((await _concurrentRepository.GetAllAsync(cancellationToken))
-            .Select(orchestration => new OrchestrationListItemSnapshot(
+            .Select(orchestration => new OrchestrationSnapshot(
                 orchestration.Id,
                 OrchestrationKind.Concurrent,
                 orchestration.Name,
@@ -46,7 +46,7 @@ public sealed class OrchestrationQueryRepository(
                 $"{orchestration.Participants.Count} participants")));
 
         items.AddRange((await _groupChatRepository.GetAllAsync(cancellationToken))
-            .Select(orchestration => new OrchestrationListItemSnapshot(
+            .Select(orchestration => new OrchestrationSnapshot(
                 orchestration.Id,
                 OrchestrationKind.GroupChat,
                 orchestration.Name,
@@ -54,7 +54,7 @@ public sealed class OrchestrationQueryRepository(
                 $"{orchestration.Participants.Count} participants - {orchestration.MaximumIterationCount} iterations")));
 
         items.AddRange((await _magenticRepository.GetAllAsync(cancellationToken))
-            .Select(orchestration => new OrchestrationListItemSnapshot(
+            .Select(orchestration => new OrchestrationSnapshot(
                 orchestration.Id,
                 OrchestrationKind.Magentic,
                 orchestration.Name,
@@ -62,7 +62,7 @@ public sealed class OrchestrationQueryRepository(
                 $"{orchestration.Participants.Count} participants - {orchestration.MaximumRoundCount} rounds")));
 
         items.AddRange((await _handoffRepository.GetAllAsync(cancellationToken))
-            .Select(orchestration => new OrchestrationListItemSnapshot(
+            .Select(orchestration => new OrchestrationSnapshot(
                 orchestration.Id,
                 OrchestrationKind.Handoff,
                 orchestration.Name,

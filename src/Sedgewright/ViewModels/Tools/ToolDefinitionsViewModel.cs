@@ -81,7 +81,7 @@ public sealed class ToolDefinitionsViewModel : ViewModelBase
         try
         {
             List<ToolDefinition> definitions = await _repository.GetAllAsync();
-            List<OrchestrationListItemSnapshot> workflows = await _orchestrationQueryRepository.GetAllAsync();
+            List<OrchestrationSnapshot> workflows = await _orchestrationQueryRepository.GetAllAsync();
             Items.Clear();
 
             foreach (ToolDefinition definition in definitions.Where(definition => definition.Type == ToolDefinitionType.Workflow))
@@ -104,7 +104,7 @@ public sealed class ToolDefinitionsViewModel : ViewModelBase
 
     private async Task EditAsync(Guid? id)
     {
-        List<OrchestrationListItemSnapshot> workflows = await _orchestrationQueryRepository.GetAllAsync();
+        List<OrchestrationSnapshot> workflows = await _orchestrationQueryRepository.GetAllAsync();
         ToolDefinitionEditorViewModel? editor = await ToolDefinitionEditorViewModel.CreateAsync(
             id,
             workflows,
@@ -152,16 +152,16 @@ public sealed class ToolDefinitionsViewModel : ViewModelBase
 
     private ToolDefinitionListItemViewModel CreateRow(
         ToolDefinition definition,
-        IReadOnlyList<OrchestrationListItemSnapshot> workflows)
+        IReadOnlyList<OrchestrationSnapshot> workflows)
         => new(
             definition,
             FindWorkflow(definition, workflows),
             () => EditAsync(definition.Id),
             () => DeleteAsync(definition.Id));
 
-    private static OrchestrationListItemSnapshot? FindWorkflow(
+    private static OrchestrationSnapshot? FindWorkflow(
         ToolDefinition definition,
-        IEnumerable<OrchestrationListItemSnapshot> workflows)
+        IEnumerable<OrchestrationSnapshot> workflows)
     {
         if (definition.SequentialOrchestrationId.HasValue)
         {

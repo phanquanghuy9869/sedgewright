@@ -13,5 +13,5 @@ public interface IOrchestrationQueryRepository
     /// <summary>
     /// Gets the combined orchestration list ordered for the UI.
     /// </summary>
-    Task<List<OrchestrationListItemSnapshot>> GetAllAsync(CancellationToken cancellationToken = default);
+    Task<List<OrchestrationSnapshot>> GetAllAsync(CancellationToken cancellationToken = default);
 }

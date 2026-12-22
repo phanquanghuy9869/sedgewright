@@ -56,7 +56,7 @@ public sealed class SharedState(
     public ObservableCollection<AgentSessionSnapshot> AgentSessions => _agentSessions;
 
     /// <inheritdoc />
-    public ObservableCollection<OrchestrationListItemSnapshot> Orchestrations => _orchestrations;
+    public ObservableCollection<OrchestrationSnapshot> Orchestrations => _orchestrations;
 
     /// <inheritdoc />
     public ObservableCollection<LLMProvider> Providers => _providers;
@@ -145,7 +145,7 @@ public sealed class SharedState(
 
         try
         {
-            List<OrchestrationListItemSnapshot> orchestrations = await _queryRepository.GetAllAsync(cancellationToken);
+            List<OrchestrationSnapshot> orchestrations = await _queryRepository.GetAllAsync(cancellationToken);
 
             RunOnUiThread(() => _orchestrations.ReplaceWith(orchestrations));
         }
@@ -320,11 +320,11 @@ public sealed class SharedState(
         }
     }
 
-    private sealed class SharedOrchestrationCollection : ObservableCollection<OrchestrationListItemSnapshot>
+    private sealed class SharedOrchestrationCollection : ObservableCollection<OrchestrationSnapshot>
     {
         private bool _suppressNotifications;
 
-        public void ReplaceWith(IEnumerable<OrchestrationListItemSnapshot> items)
+        public void ReplaceWith(IEnumerable<OrchestrationSnapshot> items)
         {
             _suppressNotifications = true;
 
@@ -332,7 +332,7 @@ public sealed class SharedState(
             {
                 ClearItems();
 
-                foreach (OrchestrationListItemSnapshot item in items)
+                foreach (OrchestrationSnapshot item in items)
                 {
                     Add(item);
                 }

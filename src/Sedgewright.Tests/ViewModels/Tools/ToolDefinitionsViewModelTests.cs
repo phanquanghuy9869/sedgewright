@@ -90,8 +90,8 @@ public sealed class ToolDefinitionsViewModelTests
 
     private sealed class FakeOrchestrationQueryRepository : IOrchestrationQueryRepository
     {
-        public Task<List<OrchestrationListItemSnapshot>> GetAllAsync(CancellationToken cancellationToken = default)
-            => Task.FromResult(new List<OrchestrationListItemSnapshot>());
+        public Task<List<OrchestrationSnapshot>> GetAllAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult(new List<OrchestrationSnapshot>());
     }
 
     private sealed class FakeToolDefinitionDialogService : IToolDefinitionDialogService

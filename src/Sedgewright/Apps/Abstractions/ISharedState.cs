@@ -54,7 +54,7 @@ public interface ISharedState : IAsyncDisposable
     /// <summary>
     /// Gets the shared orchestration collection currently used by the chat picker.
     /// </summary>
-    ObservableCollection<OrchestrationListItemSnapshot> Orchestrations { get; }
+    ObservableCollection<OrchestrationSnapshot> Orchestrations { get; }
 
     /// <summary>
     /// Reloads the shared orchestration collection from persistent storage.

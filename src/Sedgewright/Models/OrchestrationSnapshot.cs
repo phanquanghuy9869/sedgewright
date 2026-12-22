@@ -3,7 +3,7 @@ namespace Sedgewright.Models;
 /// <summary>
 /// Lightweight orchestration data for list rendering.
 /// </summary>
-public sealed record OrchestrationListItemSnapshot(
+public sealed record OrchestrationSnapshot(
     int Id,
     OrchestrationKind Kind,
     string Name,

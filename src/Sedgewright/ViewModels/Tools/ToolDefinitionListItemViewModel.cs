@@ -16,7 +16,7 @@ public sealed class ToolDefinitionListItemViewModel : ViewModelBase
     /// </summary>
     public ToolDefinitionListItemViewModel(
         ToolDefinition definition,
-        OrchestrationListItemSnapshot? workflow,
+        OrchestrationSnapshot? workflow,
         Func<Task> editAsync,
         Func<Task> deleteAsync)
     {

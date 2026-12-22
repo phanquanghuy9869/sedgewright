@@ -76,8 +76,8 @@ public sealed class ToolDefinitionEditorViewModelTests
             Type = ToolDefinitionType.Workflow,
             ConcurrentOrchestrationId = 23,
         };
-        OrchestrationListItemSnapshot sameIdDifferentKind = CreateWorkflow(OrchestrationKind.Sequential, 23);
-        OrchestrationListItemSnapshot matchingWorkflow = CreateWorkflow(OrchestrationKind.Concurrent, 23);
+        OrchestrationSnapshot sameIdDifferentKind = CreateWorkflow(OrchestrationKind.Sequential, 23);
+        OrchestrationSnapshot matchingWorkflow = CreateWorkflow(OrchestrationKind.Concurrent, 23);
         FakeToolDefinitionRepository repository = new() { DefinitionToLoad = definition };
 
         ToolDefinitionEditorViewModel viewModel = await CreateEditor(
@@ -169,7 +169,7 @@ public sealed class ToolDefinitionEditorViewModelTests
     public async Task Save_ToolDescription_TrimsAndPersistsValue()
     {
         FakeToolDefinitionRepository repository = new();
-        OrchestrationListItemSnapshot workflow = CreateWorkflow(OrchestrationKind.Sequential, 11);
+        OrchestrationSnapshot workflow = CreateWorkflow(OrchestrationKind.Sequential, 11);
         ToolDefinitionEditorViewModel viewModel = await CreateEditor(null, [workflow], repository);
         viewModel.Name = "workflow-tool";
         viewModel.ToolDescription = "  tool description  ";
@@ -214,7 +214,7 @@ public sealed class ToolDefinitionEditorViewModelTests
     public async Task Save_WorkflowSelection_SetsOnlyMatchingForeignKey(OrchestrationKind kind, int id)
     {
         FakeToolDefinitionRepository repository = new();
-        OrchestrationListItemSnapshot workflow = CreateWorkflow(kind, id);
+        OrchestrationSnapshot workflow = CreateWorkflow(kind, id);
         ToolDefinitionEditorViewModel viewModel = await CreateEditor(null, [workflow], repository);
         viewModel.Name = "workflow-tool";
         viewModel.SelectedWorkflow = workflow;
@@ -236,7 +236,7 @@ public sealed class ToolDefinitionEditorViewModelTests
 
     private static async Task<ToolDefinitionEditorViewModel> CreateEditor(
         Guid? definitionId,
-        IReadOnlyList<OrchestrationListItemSnapshot> workflows,
+        IReadOnlyList<OrchestrationSnapshot> workflows,
         FakeToolDefinitionRepository? repository = null)
     {
         FakeToolDefinitionRepository selectedRepository = repository ?? new();
@@ -249,7 +249,7 @@ public sealed class ToolDefinitionEditorViewModelTests
         return editor ?? throw new AssertionException("The test definition could not be loaded.");
     }
 
-    private static OrchestrationListItemSnapshot CreateWorkflow(OrchestrationKind kind, int id)
+    private static OrchestrationSnapshot CreateWorkflow(OrchestrationKind kind, int id)
         => new(id, kind, $"{kind}-{id}", string.Empty, "workflow");
 
     private static async Task<UnitResult<IApplicationError>> WaitForCloseAsync(ToolDefinitionEditorViewModel viewModel)

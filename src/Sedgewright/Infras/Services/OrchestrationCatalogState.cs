@@ -21,7 +21,7 @@ public sealed class OrchestrationCatalogState(IOrchestrationQueryRepository quer
     private readonly OrchestrationCatalogCollection _orchestrations = [];
 
     /// <inheritdoc />
-    public ObservableCollection<OrchestrationListItemSnapshot> Orchestrations => _orchestrations;
+    public ObservableCollection<OrchestrationSnapshot> Orchestrations => _orchestrations;
 
     /// <inheritdoc />
     public async Task RefreshAsync(CancellationToken cancellationToken = default)
@@ -30,7 +30,7 @@ public sealed class OrchestrationCatalogState(IOrchestrationQueryRepository quer
 
         try
         {
-            List<OrchestrationListItemSnapshot> orchestrations = await _queryRepository.GetAllAsync(cancellationToken);
+            List<OrchestrationSnapshot> orchestrations = await _queryRepository.GetAllAsync(cancellationToken);
 
             RunOnUiThread(() => _orchestrations.ReplaceWith(orchestrations));
         }
@@ -51,11 +51,11 @@ public sealed class OrchestrationCatalogState(IOrchestrationQueryRepository quer
         Dispatcher.UIThread.InvokeAsync(action).GetAwaiter().GetResult();
     }
 
-    private sealed class OrchestrationCatalogCollection : ObservableCollection<OrchestrationListItemSnapshot>
+    private sealed class OrchestrationCatalogCollection : ObservableCollection<OrchestrationSnapshot>
     {
         private bool _suppressNotifications;
 
-        public void ReplaceWith(IEnumerable<OrchestrationListItemSnapshot> items)
+        public void ReplaceWith(IEnumerable<OrchestrationSnapshot> items)
         {
             _suppressNotifications = true;
 
@@ -63,7 +63,7 @@ public sealed class OrchestrationCatalogState(IOrchestrationQueryRepository quer
             {
                 ClearItems();
 
-                foreach (OrchestrationListItemSnapshot item in items)
+                foreach (OrchestrationSnapshot item in items)
                 {
                     Add(item);
                 }

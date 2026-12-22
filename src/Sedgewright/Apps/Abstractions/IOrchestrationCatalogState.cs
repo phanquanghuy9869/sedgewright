@@ -13,7 +13,7 @@ public interface IOrchestrationCatalogState
     /// <summary>
     /// Gets the shared orchestration collection bound by the UI.
     /// </summary>
-    ObservableCollection<OrchestrationListItemSnapshot> Orchestrations { get; }
+    ObservableCollection<OrchestrationSnapshot> Orchestrations { get; }
 
     /// <summary>
     /// Reloads the shared orchestration collection from persistent storage.

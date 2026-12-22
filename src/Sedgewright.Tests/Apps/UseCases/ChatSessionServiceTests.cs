@@ -185,7 +185,7 @@ public sealed class ChatSessionServiceTests
 
         public ObservableCollection<AgentSessionSnapshot> AgentSessions { get; } = [];
 
-        public ObservableCollection<OrchestrationListItemSnapshot> Orchestrations { get; } = [];
+        public ObservableCollection<OrchestrationSnapshot> Orchestrations { get; } = [];
 
         public ObservableCollection<LLMProvider> Providers { get; } = [];
 

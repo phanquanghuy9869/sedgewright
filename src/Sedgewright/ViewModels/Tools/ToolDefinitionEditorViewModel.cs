@@ -26,7 +26,7 @@ public sealed class ToolDefinitionEditorViewModel : ViewModelBase
     private bool _isSaving;
     private string _name = string.Empty;
     private string _toolDescription = string.Empty;
-    private OrchestrationListItemSnapshot? _selectedWorkflow;
+    private OrchestrationSnapshot? _selectedWorkflow;
     private string _validationText = string.Empty;
 
     /// <summary>
@@ -36,14 +36,14 @@ public sealed class ToolDefinitionEditorViewModel : ViewModelBase
 
     private ToolDefinitionEditorViewModel(
         Guid? definitionId,
-        IReadOnlyList<OrchestrationListItemSnapshot> workflows,
+        IReadOnlyList<OrchestrationSnapshot> workflows,
         IToolDefinitionRepository repository,
         Func<string, Guid?, Task<bool>> nameExistsAsync)
     {
         _repository = repository;
         _nameExistsAsync = nameExistsAsync;
         _existingId = definitionId;
-        WorkflowOptions = new ObservableCollection<OrchestrationListItemSnapshot>(workflows);
+        WorkflowOptions = new ObservableCollection<OrchestrationSnapshot>(workflows);
         _saveCommand = new AsyncRelayCommand(SaveAsync, CanSave);
         _cancelCommand = new RelayCommand(Cancel);
 
@@ -63,7 +63,7 @@ public sealed class ToolDefinitionEditorViewModel : ViewModelBase
     /// </summary>
     public static async Task<ToolDefinitionEditorViewModel?> CreateAsync(
         Guid? definitionId,
-        IReadOnlyList<OrchestrationListItemSnapshot> workflows,
+        IReadOnlyList<OrchestrationSnapshot> workflows,
         IToolDefinitionRepository repository,
         Func<string, Guid?, Task<bool>> nameExistsAsync)
     {
@@ -94,7 +94,7 @@ public sealed class ToolDefinitionEditorViewModel : ViewModelBase
 
     public string SubtitleText { get; }
 
-    public ObservableCollection<OrchestrationListItemSnapshot> WorkflowOptions { get; }
+    public ObservableCollection<OrchestrationSnapshot> WorkflowOptions { get; }
 
     public string Name
     {
@@ -126,7 +126,7 @@ public sealed class ToolDefinitionEditorViewModel : ViewModelBase
 
     public ToolDefinitionType Type => ToolDefinitionType.Workflow;
 
-    public OrchestrationListItemSnapshot? SelectedWorkflow
+    public OrchestrationSnapshot? SelectedWorkflow
     {
         get => _selectedWorkflow;
         set
@@ -225,7 +225,7 @@ public sealed class ToolDefinitionEditorViewModel : ViewModelBase
     }
 
     private ToolDefinition
-    BuildDefinition(string normalizedName, OrchestrationListItemSnapshot workflow)
+    BuildDefinition(string normalizedName, OrchestrationSnapshot workflow)
     {
         ToolDefinition definition = _definition ?? new ToolDefinition
         {
@@ -269,7 +269,7 @@ public sealed class ToolDefinitionEditorViewModel : ViewModelBase
 
     private static bool IsSameWorkflow(
         ToolDefinition definition,
-        OrchestrationListItemSnapshot workflow)
+        OrchestrationSnapshot workflow)
         => workflow.Kind switch
         {
             OrchestrationKind.Sequential => definition.SequentialOrchestrationId == workflow.Id,
@@ -326,9 +326,9 @@ public sealed class ToolDefinitionEditorViewModel : ViewModelBase
         _selectedWorkflow = FindWorkflow(definition, WorkflowOptions);
     }
 
-    private static OrchestrationListItemSnapshot? FindWorkflow(
+    private static OrchestrationSnapshot? FindWorkflow(
         ToolDefinition definition,
-        IEnumerable<OrchestrationListItemSnapshot> workflows)
+        IEnumerable<OrchestrationSnapshot> workflows)
     {
         if (definition.SequentialOrchestrationId.HasValue)
         {

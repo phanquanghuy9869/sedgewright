@@ -136,10 +136,10 @@ public sealed class OrchestrationDefinitionsViewModel : ViewModelBase
     {
         try
         {
-            List<OrchestrationListItemSnapshot> snapshots = await _queryRepository.GetAllAsync();
+            List<OrchestrationSnapshot> snapshots = await _queryRepository.GetAllAsync();
             Items.Clear();
 
-            foreach (OrchestrationListItemSnapshot snapshot in snapshots)
+            foreach (OrchestrationSnapshot snapshot in snapshots)
             {
                 Items.Add(new OrchestrationListItemViewModel(
                     snapshot,

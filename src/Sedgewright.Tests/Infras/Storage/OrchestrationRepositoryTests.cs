@@ -461,7 +461,7 @@ public sealed class OrchestrationQueryRepositoryTests
             new MagenticOrchestrationRepository(dbContext),
             new HandoffOrchestrationRepository(dbContext));
 
-        List<OrchestrationListItemSnapshot> items = await repository.GetAllAsync();
+        List<OrchestrationSnapshot> items = await repository.GetAllAsync();
 
         Assert.That(items, Has.Count.EqualTo(5));
         Assert.That(items.Select(item => item.Kind), Is.EqualTo([OrchestrationKind.Sequential, OrchestrationKind.Concurrent, OrchestrationKind.GroupChat, OrchestrationKind.Magentic, OrchestrationKind.Handoff]));

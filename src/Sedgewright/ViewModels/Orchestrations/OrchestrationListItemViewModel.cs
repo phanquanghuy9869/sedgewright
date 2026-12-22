@@ -12,7 +12,7 @@ public sealed class OrchestrationListItemViewModel : ViewModelBase
     /// <summary>
     /// Creates a row view-model.
     /// </summary>
-    public OrchestrationListItemViewModel(OrchestrationListItemSnapshot snapshot)
+    public OrchestrationListItemViewModel(OrchestrationSnapshot snapshot)
         : this(snapshot, false, false, () => System.Threading.Tasks.Task.CompletedTask, () => System.Threading.Tasks.Task.CompletedTask)
     {
     }
@@ -21,7 +21,7 @@ public sealed class OrchestrationListItemViewModel : ViewModelBase
     /// Creates a row view-model.
     /// </summary>
     public OrchestrationListItemViewModel(
-        OrchestrationListItemSnapshot snapshot,
+        OrchestrationSnapshot snapshot,
         bool canEdit,
         bool canDelete,
         Func<System.Threading.Tasks.Task> editAsync,
