@@ -23,10 +23,19 @@ public sealed class AgentChatUseCases(IAgentChatExecutionStrategy strategy)
     public Task<UnitResult<IApplicationError>> Execute(
         AIAgent agent,
         AgentSession session,
+        int agentSessionId,
+        Guid runId,
         List<ChatMessage> messages,
-        Func<IntermediateUpdate, Task>? onIntermediateUpdate = null,
-        Func<List<MessageModel>, Task>? onFinalOutput = null,
+        Func<AgentChatEvent, Task>? onEvent = null,
         Func<ToolApprovalRequestModel, Task<bool>>? onApprovalRequired = null,
         CancellationToken cancellationToken = default)
-        => _strategy.Execute(agent, session, messages, onIntermediateUpdate, onFinalOutput, onApprovalRequired, cancellationToken);
+        => _strategy.Execute(
+            agent,
+            session,
+            agentSessionId,
+            runId,
+            messages,
+            onEvent,
+            onApprovalRequired,
+            cancellationToken);
 }

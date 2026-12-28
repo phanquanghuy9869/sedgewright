@@ -16,14 +16,15 @@ namespace Sedgewright.Apps.Abstractions;
 public interface IAgentChatExecutionStrategy
 {
     /// <summary>
-    /// Executes a chat turn for one agent using the supplied thread.
+    /// Executes a chat turn for one agent and publishes application-level run events.
     /// </summary>
     Task<UnitResult<IApplicationError>> Execute(
         AIAgent agent,
         AgentSession session,
+        int agentSessionId,
+        Guid runId,
         List<ChatMessage> messages,
-        Func<IntermediateUpdate, Task>? onIntermediateUpdate = null,
-        Func<List<MessageModel>, Task>? onFinalOutput = null,
+        Func<AgentChatEvent, Task>? onEvent = null,
         Func<ToolApprovalRequestModel, Task<bool>>? onApprovalRequired = null,
         CancellationToken cancellationToken = default);
 }

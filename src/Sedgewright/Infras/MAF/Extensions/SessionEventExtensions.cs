@@ -16,6 +16,80 @@ internal static class SessionEventExtensions
         {
             switch (copilotEvent)
             {
+                case SubagentSelectedEvent selectedEvent:
+                    return new IntermediateUpdate(
+                        source,
+                        $"{selectedEvent.Data.AgentDisplayName} was selected.",
+                        false,
+                        IntermediateUpdateKind.SubagentStarted,
+                        executorId,
+                        responseId,
+                        messageId,
+                        Details: FormatCopilotEventDetails(selectedEvent));
+
+                case SubagentStartedEvent startedEvent:
+                    return new IntermediateUpdate(
+                        source,
+                        $"{startedEvent.Data.AgentDisplayName} started working.",
+                        false,
+                        IntermediateUpdateKind.SubagentStarted,
+                        executorId,
+                        responseId,
+                        messageId,
+                        CallId: startedEvent.Data.ToolCallId,
+                        Details: FormatCopilotEventDetails(
+                            startedEvent,
+                            $"Model: {startedEvent.Data.Model}{Environment.NewLine}Description: {startedEvent.Data.AgentDescription}"));
+
+                case SubagentCompletedEvent completedEvent:
+                    return new IntermediateUpdate(
+                        source,
+                        $"{completedEvent.Data.AgentDisplayName} completed.",
+                        false,
+                        IntermediateUpdateKind.SubagentCompleted,
+                        executorId,
+                        responseId,
+                        messageId,
+                        CallId: completedEvent.Data.ToolCallId,
+                        Details: FormatCopilotEventDetails(
+                            completedEvent,
+                            $"Model: {completedEvent.Data.Model}{Environment.NewLine}Tool calls: {completedEvent.Data.TotalToolCalls}{Environment.NewLine}Total tokens: {completedEvent.Data.TotalTokens}{Environment.NewLine}Duration: {completedEvent.Data.Duration}"));
+
+                case SubagentFailedEvent failedEvent:
+                    return new IntermediateUpdate(
+                        source,
+                        $"{failedEvent.Data.AgentDisplayName} failed.",
+                        true,
+                        IntermediateUpdateKind.SubagentFailed,
+                        executorId,
+                        responseId,
+                        messageId,
+                        CallId: failedEvent.Data.ToolCallId,
+                        Details: FormatCopilotEventDetails(failedEvent, $"Error: {failedEvent.Data.Error}"));
+
+                case SkillInvokedEvent skillEvent:
+                    return new IntermediateUpdate(
+                        source,
+                        $"Using skill {skillEvent.Data.Name}.",
+                        false,
+                        IntermediateUpdateKind.SkillInvoked,
+                        executorId,
+                        responseId,
+                        messageId,
+                        Details: FormatCopilotEventDetails(
+                            skillEvent,
+                            $"Description: {skillEvent.Data.Description}{Environment.NewLine}Path: {skillEvent.Data.Path}"));
+
+                case AssistantReasoningDeltaEvent reasoningEvent when !string.IsNullOrEmpty(reasoningEvent.Data.DeltaContent):
+                    return new IntermediateUpdate(
+                        source,
+                        reasoningEvent.Data.DeltaContent,
+                        false,
+                        IntermediateUpdateKind.Reasoning,
+                        executorId,
+                        responseId,
+                        reasoningEvent.Data.ReasoningId);
+
                 case AssistantIntentEvent intentEvent:
                     return new IntermediateUpdate(
                         source,

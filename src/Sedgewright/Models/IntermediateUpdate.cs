@@ -124,6 +124,28 @@ public enum IntermediateUpdateKind
 	/// The chat turn was canceled.
 	/// </summary>
 	RunCanceled,
+
+	// Persisted transcripts store these values as numbers, so new kinds must be appended.
+
+	/// <summary>
+	/// A sub-agent was selected or started work.
+	/// </summary>
+	SubagentStarted,
+
+	/// <summary>
+	/// A sub-agent finished its work.
+	/// </summary>
+	SubagentCompleted,
+
+	/// <summary>
+	/// A sub-agent failed.
+	/// </summary>
+	SubagentFailed,
+
+	/// <summary>
+	/// An agent skill was invoked.
+	/// </summary>
+	SkillInvoked,
 }
 
 /// <summary>
@@ -228,6 +250,10 @@ public sealed record IntermediateUpdate(
 		IntermediateUpdateKind.ResponseCompleted => "Response finished",
 		IntermediateUpdateKind.RunFailed => "Run failed",
 		IntermediateUpdateKind.RunCanceled => "Run canceled",
+		IntermediateUpdateKind.SubagentStarted => "Sub-agent started",
+		IntermediateUpdateKind.SubagentCompleted => "Sub-agent completed",
+		IntermediateUpdateKind.SubagentFailed => "Sub-agent failed",
+		IntermediateUpdateKind.SkillInvoked => "Skill used",
 		_ => "Activity",
 	};
 }

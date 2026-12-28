@@ -12,6 +12,7 @@ using Microsoft.Agents.AI.Tools.Shell;
 using Microsoft.Extensions.AI;
 using OpenAI.Chat;
 using Sedgewright.Entities;
+using Sedgewright.Infras.MAF;
 using Sedgewright.Models;
 using ChatMessage = Microsoft.Extensions.AI.ChatMessage;
 
@@ -222,19 +223,26 @@ public static class AIAgentExtensions
                     SkillDirectories = skillDirectories,
                     CustomAgents = customAgent is null ? null : [customAgent],
                     Agent = customAgent?.Name,
+                    // The Agent Framework adapter does not separate sub-agent text from the parent's answer.
+                    IncludeSubAgentStreamingEvents = false,
                 };
 
-                AIAgent builtAgent = copilotClient
-                    .AsAIAgent(
-                        sessionConfig,
-                        ownsClient: false,
-                        id: $"sentinel-{agentDefinition.Id}",
-                        name: agentDefinition.Name,
-                        description: agentDefinition.Description)
+                AIAgent builtAgent = new HandoffToolAgent(
+                        CreateCopilotAgent(sessionConfig),
+                        (handoffTools, instructions) => CreateCopilotAgent(
+                            WithHandoffs(sessionConfig, handoffTools, instructions)))
                     .AsBuilder()
                     .Build();
                 return Result.Success<AgentConstruction, IApplicationError>(
                     new AgentConstruction(builtAgent, shellExecutor, copilotClient));
+
+                AIAgent CreateCopilotAgent(SessionConfig config)
+                    => copilotClient.AsAIAgent(
+                        config,
+                        ownsClient: false,
+                        id: $"sentinel-{agentDefinition.Id}",
+                        name: agentDefinition.Name,
+                        description: agentDefinition.Description);
             }
             catch (NotSupportedException exception)
             {
@@ -255,6 +263,24 @@ public static class AIAgentExtensions
                 => tool as AIFunctionDeclaration
                     ?? throw new NotSupportedException(
                         $"Tool '{tool.GetType().Name}' cannot be registered with the GitHub Copilot runtime.");
+        }
+
+        private static SessionConfig WithHandoffs(
+            SessionConfig source,
+            IReadOnlyList<AIFunction> handoffTools,
+            string? instructions)
+        {
+            SessionConfig config = source.Clone();
+            config.Tools = [.. source.Tools ?? [], .. handoffTools];
+            config.SystemMessage = new SystemMessageConfig
+            {
+                Mode = SystemMessageMode.Append,
+                Content = string.Join(
+                    Environment.NewLine + Environment.NewLine,
+                    new[] { source.SystemMessage?.Content, instructions }.Where(text => !string.IsNullOrWhiteSpace(text))),
+            };
+
+            return config;
         }
 
         private static async ValueTask DisposeResourcesAsync(ShellExecutor? shellExecutor, IAsyncDisposable? ownedResource)

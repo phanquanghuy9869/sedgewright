@@ -14,6 +14,8 @@ public sealed class SedgewrightDbContext(DbContextOptions<SedgewrightDbContext> 
 
     public DbSet<AgentSessionRecord> AgentSessions => Set<AgentSessionRecord>();
 
+    public DbSet<AgentTranscriptEntry> AgentTranscriptEntries => Set<AgentTranscriptEntry>();
+
     public DbSet<AgentTool> AgentTools => Set<AgentTool>();
 
     public DbSet<ToolDefinition> ToolDefinitions => Set<ToolDefinition>();

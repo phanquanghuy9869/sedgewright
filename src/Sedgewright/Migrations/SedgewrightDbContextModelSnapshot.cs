@@ -15,12 +15,12 @@ partial class SedgewrightDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261125140624_AddScheduledJobs";
+    public override string LastMigrationId => "20261222160319_AddAgentTranscriptEntries";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
-        modelBuilder.HasAnnotation("ProductVersion", "11.0.0");
+        modelBuilder.HasAnnotation("ProductVersion", "11.0.1");
 
         modelBuilder.Entity("Sedgewright.Entities.AgentDefinition", b =>
             {
@@ -154,6 +154,58 @@ partial class SedgewrightDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("AgentTools");
+            });
+
+        modelBuilder.Entity("Sedgewright.Entities.AgentTranscriptEntry", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("ActivityJson")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("AgentSessionRecordId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("AuthorLabel")
+                    .HasMaxLength(256)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Content")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("EntryKind")
+                    .IsRequired()
+                    .HasMaxLength(16)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("ErrorDetails")
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("IsError")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool?>("IsUser")
+                    .HasColumnType("INTEGER");
+
+                b.Property<Guid>("RunId")
+                    .HasColumnType("TEXT");
+
+                b.Property<long>("SequenceNumber")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("TimestampUtc")
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("AgentSessionRecordId", "Id");
+
+                b.HasIndex("AgentSessionRecordId", "RunId", "SequenceNumber")
+                    .IsUnique();
+
+                b.ToTable("AgentTranscriptEntries");
             });
 
         modelBuilder.Entity("Sedgewright.Entities.ApplicationSettings", b =>
@@ -839,6 +891,17 @@ partial class SedgewrightDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("ToolDefinition");
             });
 
+        modelBuilder.Entity("Sedgewright.Entities.AgentTranscriptEntry", b =>
+            {
+                b.HasOne("Sedgewright.Entities.AgentSessionRecord", "AgentSessionRecord")
+                    .WithMany("TranscriptEntries")
+                    .HasForeignKey("AgentSessionRecordId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("AgentSessionRecord");
+            });
+
         modelBuilder.Entity("Sedgewright.Entities.ConcurrentOrchestrationParticipant", b =>
             {
                 b.HasOne("Sedgewright.Entities.AgentDefinition", "AgentDefinition")
@@ -1057,6 +1120,11 @@ partial class SedgewrightDbContextModelSnapshot : ModelSnapshot
                 b.Navigation("Skills");
 
                 b.Navigation("Tools");
+            });
+
+        modelBuilder.Entity("Sedgewright.Entities.AgentSessionRecord", b =>
+            {
+                b.Navigation("TranscriptEntries");
             });
 
         modelBuilder.Entity("Sedgewright.Entities.ConcurrentOrchestration", b =>

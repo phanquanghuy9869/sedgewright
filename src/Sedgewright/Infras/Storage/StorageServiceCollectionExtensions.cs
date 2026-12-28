@@ -35,6 +35,7 @@ public static class StorageServiceCollectionExtensions
         services.AddScoped<IApplicationSettingsRepository, ApplicationSettingsRepository>();
         services.AddScoped<IAgentDefinitionRepository, AgentDefinitionRepository>();
         services.AddScoped<IAgentSessionRepository, AgentSessionRepository>();
+        services.AddScoped<IAgentTranscriptRepository, AgentTranscriptRepository>();
         services.AddScoped<IMcpDefinitionRepository, McpDefinitionRepository>();
         services.AddScoped<ISequentialOrchestrationRepository, SequentialOrchestrationRepository>();
         services.AddScoped<IConcurrentOrchestrationRepository, ConcurrentOrchestrationRepository>();
@@ -48,7 +49,9 @@ public static class StorageServiceCollectionExtensions
         services.AddSingleton<IAgentSessionCoordinator, AgentSessionCoordinator>();
         services.AddSingleton<IAgentChatExecutionStrategy, AgentChatExecutionStrategy>();
         services.AddSingleton<AgentChatUseCases>();
-        services.AddSingleton<IChatService, ChatService>();
+        services.AddSingleton<AgentChatTurnStrategy>();
+        services.AddSingleton<IAgentChatService, AgentChatService>();
+        services.AddSingleton<IWorkflowChatService, WorkflowChatService>();
         return services;
     }
 }

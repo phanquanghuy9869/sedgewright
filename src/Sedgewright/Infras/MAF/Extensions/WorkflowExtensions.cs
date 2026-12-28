@@ -17,6 +17,7 @@ using ChatRole = Microsoft.Extensions.AI.ChatRole;
 using ToolApprovalRequestContent = Microsoft.Extensions.AI.ToolApprovalRequestContent;
 using ToolApprovalResponseContent = Microsoft.Extensions.AI.ToolApprovalResponseContent;
 using Sedgewright.Entities;
+using Sedgewright.Infras.MAF;
 using Sedgewright.Models;
 
 namespace Sedgewright.Infras.MAF.Extensions;
@@ -395,29 +396,25 @@ public static class WorkflowExtensions
             string prompt,
             Func<IntermediateUpdate, Task>? onIntermediateUpdate = null,
             Func<List<MessageModel>, Task>? onFinalOutput = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            IReadOnlyDictionary<string, string>? executorDisplayNames = null)
         {
             List<WorkflowChatMessage> messages = [new(ChatRole.User, prompt)];
             await using StreamingRun run = await InProcessExecution.RunStreamingAsync(workflow, messages, cancellationToken: cancellationToken).ConfigureAwait(false);
             await using StreamingRunCancellationRegistration cancellationRegistration = new(run, cancellationToken);
             await run.TrySendMessageAsync(new TurnToken(emitEvents: true)).ConfigureAwait(false);
+            WorkflowActivityPublisher publisher = new(onIntermediateUpdate, executorDisplayNames);
 
             await foreach (WorkflowEvent evt in run.WatchStreamAsync(cancellationToken: cancellationToken).ConfigureAwait(false))
             {
-                if (evt is AgentResponseUpdateEvent responseEvent)
-                {
-                    await PublishAgentResponseUpdateAsync(responseEvent, onIntermediateUpdate).ConfigureAwait(false);
-                    continue;
-                }
-
-                if (await TryPublishWorkflowActivityAsync(evt, onIntermediateUpdate).ConfigureAwait(false))
+                if (await publisher.TryPublishAsync(evt).ConfigureAwait(false))
                 {
                     continue;
                 }
 
                 if (evt is ExecutorFailedEvent executorFailedEvent)
                 {
-                    await PublishExecutorFailureAsync(executorFailedEvent, onIntermediateUpdate).ConfigureAwait(false);
+                    await publisher.PublishFailureAsync(executorFailedEvent).ConfigureAwait(false);
                     return CreateExecutorFailure(executorFailedEvent);
                 }
 
@@ -460,29 +457,25 @@ public static class WorkflowExtensions
             string prompt,
             Func<IntermediateUpdate, Task>? onIntermediateUpdate = null,
             Func<List<MessageModel>, Task>? onFinalOutput = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            IReadOnlyDictionary<string, string>? executorDisplayNames = null)
         {
             List<WorkflowChatMessage> messages = [new(ChatRole.User, prompt)];
             await using StreamingRun run = await InProcessExecution.RunStreamingAsync(workflow, messages, cancellationToken: cancellationToken).ConfigureAwait(false);
             await using StreamingRunCancellationRegistration cancellationRegistration = new(run, cancellationToken);
             await run.TrySendMessageAsync(new TurnToken(emitEvents: true)).ConfigureAwait(false);
+            WorkflowActivityPublisher publisher = new(onIntermediateUpdate, executorDisplayNames);
 
             await foreach (WorkflowEvent evt in run.WatchStreamAsync(cancellationToken: cancellationToken).ConfigureAwait(false))
             {
-                if (evt is AgentResponseUpdateEvent responseEvent)
-                {
-                    await PublishAgentResponseUpdateAsync(responseEvent, onIntermediateUpdate).ConfigureAwait(false);
-                    continue;
-                }
-
-                if (await TryPublishWorkflowActivityAsync(evt, onIntermediateUpdate).ConfigureAwait(false))
+                if (await publisher.TryPublishAsync(evt).ConfigureAwait(false))
                 {
                     continue;
                 }
 
                 if (evt is ExecutorFailedEvent executorFailedEvent)
                 {
-                    await PublishExecutorFailureAsync(executorFailedEvent, onIntermediateUpdate).ConfigureAwait(false);
+                    await publisher.PublishFailureAsync(executorFailedEvent).ConfigureAwait(false);
                     return CreateExecutorFailure(executorFailedEvent);
                 }
 
@@ -525,29 +518,25 @@ public static class WorkflowExtensions
             string prompt,
             Func<IntermediateUpdate, Task>? onIntermediateUpdate = null,
             Func<List<MessageModel>, Task>? onFinalOutput = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            IReadOnlyDictionary<string, string>? executorDisplayNames = null)
         {
             List<WorkflowChatMessage> messages = [new(ChatRole.User, prompt)];
             await using StreamingRun run = await InProcessExecution.RunStreamingAsync(workflow, messages, cancellationToken: cancellationToken).ConfigureAwait(false);
             await using StreamingRunCancellationRegistration cancellationRegistration = new(run, cancellationToken);
             await run.TrySendMessageAsync(new TurnToken(emitEvents: true)).ConfigureAwait(false);
+            WorkflowActivityPublisher publisher = new(onIntermediateUpdate, executorDisplayNames);
 
             await foreach (WorkflowEvent evt in run.WatchStreamAsync(cancellationToken: cancellationToken).ConfigureAwait(false))
             {
-                if (evt is AgentResponseUpdateEvent responseEvent)
-                {
-                    await PublishAgentResponseUpdateAsync(responseEvent, onIntermediateUpdate).ConfigureAwait(false);
-                    continue;
-                }
-
-                if (await TryPublishWorkflowActivityAsync(evt, onIntermediateUpdate).ConfigureAwait(false))
+                if (await publisher.TryPublishAsync(evt).ConfigureAwait(false))
                 {
                     continue;
                 }
 
                 if (evt is ExecutorFailedEvent executorFailedEvent)
                 {
-                    await PublishExecutorFailureAsync(executorFailedEvent, onIntermediateUpdate).ConfigureAwait(false);
+                    await publisher.PublishFailureAsync(executorFailedEvent).ConfigureAwait(false);
                     return CreateExecutorFailure(executorFailedEvent);
                 }
 
@@ -615,54 +604,26 @@ public static class WorkflowExtensions
             await using StreamingRunCancellationRegistration cancellationRegistration = new(run, cancellationToken);
             await run.TrySendMessageAsync(new TurnToken(emitEvents: true)).ConfigureAwait(false);
             string managerName = ResolveMagenticExecutorName(executorDisplayNames, managerExecutorId);
+            WorkflowActivityPublisher publisher = new(onIntermediateUpdate, executorDisplayNames);
 
             await foreach (WorkflowEvent evt in run.WatchStreamAsync(cancellationToken: cancellationToken).ConfigureAwait(false))
             {
-                if (evt is ExecutorInvokedEvent invokedEvent)
-                {
-                    if (TryGetMagenticExecutorDisplayName(executorDisplayNames, invokedEvent.ExecutorId, out string invokedAgentName)
-                        && onIntermediateUpdate is not null)
-                    {
-                        await onIntermediateUpdate(new IntermediateUpdate(
-                            invokedAgentName,
-                            "Started working.",
-                            false,
-                            IntermediateUpdateKind.ExecutorStarted,
-                            invokedEvent.ExecutorId)).ConfigureAwait(false);
-                    }
-
-                    continue;
-                }
-
-                if (evt is ExecutorCompletedEvent completedEvent)
-                {
-                    if (TryGetMagenticExecutorDisplayName(executorDisplayNames, completedEvent.ExecutorId, out string completedAgentName)
-                        && onIntermediateUpdate is not null)
-                    {
-                        await onIntermediateUpdate(new IntermediateUpdate(
-                            completedAgentName,
-                            "Completed.",
-                            false,
-                            IntermediateUpdateKind.ExecutorCompleted,
-                            completedEvent.ExecutorId)).ConfigureAwait(false);
-                    }
-
-                    continue;
-                }
-
                 if (evt is WorkflowWarningEvent warningEvent)
                 {
-                    string warningText = warningEvent.Data as string ?? "The workflow reported a warning.";
-                    logger?.LogWarning("Magentic workflow warning: {WarningText}", warningText);
-                    if (onIntermediateUpdate is not null)
-                    {
-                        await onIntermediateUpdate(new IntermediateUpdate(
-                            "Workflow",
-                            warningText,
-                            false,
-                            IntermediateUpdateKind.Warning)).ConfigureAwait(false);
-                    }
+                    logger?.LogWarning("Magentic workflow warning: {WarningText}", warningEvent.Data);
+                }
 
+                if (evt is AgentResponseUpdateEvent responseEvent)
+                {
+                    logger?.LogTrace(
+                        "Magentic workflow received an agent response update from {AgentName} ({ExecutorId}) containing {CharacterCount} characters.",
+                        ResolveMagenticExecutorName(executorDisplayNames, responseEvent.ExecutorId),
+                        responseEvent.ExecutorId,
+                        responseEvent.Update.Text.Length);
+                }
+
+                if (await publisher.TryPublishAsync(evt).ConfigureAwait(false))
+                {
                     continue;
                 }
 
@@ -677,26 +638,6 @@ public static class WorkflowExtensions
                     string requestType = requestInfoEvent.Request.GetType().FullName ?? requestInfoEvent.Request.GetType().Name;
                     logger?.LogWarning("Magentic workflow received unsupported external request {RequestType}.", requestType);
                     return new InvalidOperationError([$"The Magentic workflow requested unsupported external data '{requestType}'."]);
-                }
-
-                if (evt is AgentResponseUpdateEvent responseEvent)
-                {
-                    string agentName = ResolveMagenticExecutorName(
-                        executorDisplayNames,
-                        responseEvent.ExecutorId);
-
-                    logger?.LogTrace(
-                        "Magentic workflow received an agent response update from {AgentName} ({ExecutorId}) containing {CharacterCount} characters.",
-                        agentName,
-                        responseEvent.ExecutorId,
-                        responseEvent.Update.Text.Length);
-
-                    await PublishAgentResponseUpdateAsync(
-                        responseEvent,
-                        onIntermediateUpdate,
-                        executorDisplayNames).ConfigureAwait(false);
-
-                    continue;
                 }
 
                 if (evt is MagenticPlanCreatedEvent planCreatedEvent)
@@ -815,7 +756,7 @@ public static class WorkflowExtensions
                         "Magentic workflow executor {ExecutorId} failed: {FailureDetails}",
                         executorFailedEvent.ExecutorId,
                         failureDetails);
-                    await PublishExecutorFailureAsync(executorFailedEvent, onIntermediateUpdate).ConfigureAwait(false);
+                    await publisher.PublishFailureAsync(executorFailedEvent).ConfigureAwait(false);
                     return CreateExecutorFailure(executorFailedEvent);
                 }
 
@@ -845,63 +786,41 @@ public static class WorkflowExtensions
             string prompt,
             Func<IntermediateUpdate, Task>? onIntermediateUpdate = null,
             Func<List<MessageModel>, Task>? onFinalOutput = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            IReadOnlyDictionary<string, string>? executorDisplayNames = null)
         {
             List<WorkflowChatMessage> messages = [new(ChatRole.User, prompt)];
             await using StreamingRun run = await InProcessExecution.RunStreamingAsync(workflow, messages, cancellationToken: cancellationToken).ConfigureAwait(false);
             await using StreamingRunCancellationRegistration cancellationRegistration = new(run, cancellationToken);
             await run.TrySendMessageAsync(new TurnToken(emitEvents: true)).ConfigureAwait(false);
+            WorkflowActivityPublisher publisher = new(onIntermediateUpdate, executorDisplayNames, tracksHandoffs: true);
 
-            string? lastExecutorId = null;
             string? streamedExecutorId = null;
             List<MessageModel> streamedMessages = [];
             await foreach (WorkflowEvent evt in run.WatchStreamAsync(cancellationToken: cancellationToken).ConfigureAwait(false))
             {
-                if (evt is AgentResponseUpdateEvent responseEvent)
+                if (evt is AgentResponseUpdateEvent responseEvent && !string.IsNullOrWhiteSpace(responseEvent.Update.Text))
                 {
-                    if (lastExecutorId is not null && responseEvent.ExecutorId != lastExecutorId)
+                    string authorLabel = responseEvent.Update.AuthorName ?? responseEvent.ExecutorId;
+                    if (streamedMessages.Count == 0 || !string.Equals(streamedExecutorId, responseEvent.ExecutorId, StringComparison.Ordinal))
                     {
-                        if (onIntermediateUpdate is not null)
-                        {
-                            string targetName = string.IsNullOrWhiteSpace(responseEvent.Update.AuthorName)
-                                ? responseEvent.ExecutorId
-                                : responseEvent.Update.AuthorName;
-                            await onIntermediateUpdate(new IntermediateUpdate(
-                                targetName,
-                                $"Work handed off to {targetName}.",
-                                false,
-                                IntermediateUpdateKind.Handoff,
-                                responseEvent.ExecutorId)).ConfigureAwait(false);
-                        }
+                        streamedMessages.Add(new MessageModel(false, responseEvent.Update.Text, DateTime.UtcNow, authorLabel));
+                        streamedExecutorId = responseEvent.ExecutorId;
                     }
-
-                    lastExecutorId = responseEvent.ExecutorId;
-                    if (!string.IsNullOrWhiteSpace(responseEvent.Update.Text))
+                    else
                     {
-                        string authorLabel = responseEvent.Update.AuthorName ?? responseEvent.ExecutorId;
-                        if (streamedMessages.Count == 0 || !string.Equals(streamedExecutorId, responseEvent.ExecutorId, StringComparison.Ordinal))
-                        {
-                            streamedMessages.Add(new MessageModel(false, responseEvent.Update.Text, DateTime.UtcNow, authorLabel));
-                            streamedExecutorId = responseEvent.ExecutorId;
-                        }
-                        else
-                        {
-                            streamedMessages[^1].AppendContent(responseEvent.Update.Text);
-                        }
-
+                        streamedMessages[^1].AppendContent(responseEvent.Update.Text);
                     }
-                    await PublishAgentResponseUpdateAsync(responseEvent, onIntermediateUpdate).ConfigureAwait(false);
-                    continue;
                 }
 
-                if (await TryPublishWorkflowActivityAsync(evt, onIntermediateUpdate).ConfigureAwait(false))
+                if (await publisher.TryPublishAsync(evt).ConfigureAwait(false))
                 {
                     continue;
                 }
 
                 if (evt is ExecutorFailedEvent executorFailedEvent)
                 {
-                    await PublishExecutorFailureAsync(executorFailedEvent, onIntermediateUpdate).ConfigureAwait(false);
+                    await publisher.PublishFailureAsync(executorFailedEvent).ConfigureAwait(false);
                     return CreateExecutorFailure(executorFailedEvent);
                 }
 
@@ -987,7 +906,7 @@ public static class WorkflowExtensions
         {
             try
             {
-                return await runtime.Workflow.ExecuteSequentialAsync(prompt, onIntermediateUpdate, onFinalOutput, cancellationToken).ConfigureAwait(false);
+                return await runtime.Workflow.ExecuteSequentialAsync(prompt, onIntermediateUpdate, onFinalOutput, cancellationToken, runtime.ExecutorDisplayNames).ConfigureAwait(false);
             }
             finally
             {
@@ -1003,7 +922,7 @@ public static class WorkflowExtensions
         {
             try
             {
-                return await runtime.Workflow.ExecuteConcurrentAsync(prompt, onIntermediateUpdate, onFinalOutput, cancellationToken).ConfigureAwait(false);
+                return await runtime.Workflow.ExecuteConcurrentAsync(prompt, onIntermediateUpdate, onFinalOutput, cancellationToken, runtime.ExecutorDisplayNames).ConfigureAwait(false);
             }
             finally
             {
@@ -1019,7 +938,7 @@ public static class WorkflowExtensions
         {
             try
             {
-                return await runtime.Workflow.ExecuteGroupChatAsync(prompt, onIntermediateUpdate, onFinalOutput, cancellationToken).ConfigureAwait(false);
+                return await runtime.Workflow.ExecuteGroupChatAsync(prompt, onIntermediateUpdate, onFinalOutput, cancellationToken, runtime.ExecutorDisplayNames).ConfigureAwait(false);
             }
             finally
             {
@@ -1059,7 +978,7 @@ public static class WorkflowExtensions
         {
             try
             {
-                return await runtime.Workflow.ExecuteHandoffAsync(prompt, onIntermediateUpdate, onFinalOutput, cancellationToken).ConfigureAwait(false);
+                return await runtime.Workflow.ExecuteHandoffAsync(prompt, onIntermediateUpdate, onFinalOutput, cancellationToken, runtime.ExecutorDisplayNames).ConfigureAwait(false);
             }
             finally
             {
@@ -1072,102 +991,6 @@ public static class WorkflowExtensions
     {
         public List<MessageModel> ProcessFinalOutput(string? fallbackAuthorName = null)
             => outputEvent.As<List<WorkflowChatMessage>>()?.Select(message => ConvertChatMessage(message, fallbackAuthorName)).ToList() ?? [];
-    }
-
-    private static async Task PublishAgentResponseUpdateAsync(
-        AgentResponseUpdateEvent responseEvent,
-        Func<IntermediateUpdate, Task>? onIntermediateUpdate,
-        IReadOnlyDictionary<string, string>? executorDisplayNames = null)
-    {
-        if (onIntermediateUpdate is null)
-        {
-            return;
-        }
-
-        string source = string.IsNullOrWhiteSpace(responseEvent.Update.AuthorName)
-            ? ResolveMagenticExecutorName(executorDisplayNames, responseEvent.ExecutorId)
-            : responseEvent.Update.AuthorName;
-        if (!string.IsNullOrEmpty(responseEvent.Update.Text))
-        {
-            await onIntermediateUpdate(new IntermediateUpdate(
-                source,
-                responseEvent.Update.Text,
-                false,
-                ExecutorId: responseEvent.ExecutorId,
-                ResponseId: responseEvent.Update.ResponseId,
-                MessageId: responseEvent.Update.MessageId)).ConfigureAwait(false);
-        }
-
-        if (responseEvent.Update.FinishReason is not null)
-        {
-            await onIntermediateUpdate(new IntermediateUpdate(
-                source,
-                "Agent response finished.",
-                false,
-                IntermediateUpdateKind.ResponseCompleted,
-                responseEvent.ExecutorId,
-                responseEvent.Update.ResponseId,
-                responseEvent.Update.MessageId,
-                Details: $"Finish reason: {responseEvent.Update.FinishReason}")).ConfigureAwait(false);
-        }
-    }
-
-    private static async Task<bool> TryPublishWorkflowActivityAsync(
-        WorkflowEvent workflowEvent,
-        Func<IntermediateUpdate, Task>? onIntermediateUpdate)
-    {
-        IntermediateUpdate? update = workflowEvent switch
-        {
-            ExecutorInvokedEvent started => new IntermediateUpdate(
-                started.ExecutorId,
-                "Execution started.",
-                false,
-                IntermediateUpdateKind.ExecutorStarted,
-                started.ExecutorId),
-            ExecutorCompletedEvent completed => new IntermediateUpdate(
-                completed.ExecutorId,
-                "Execution completed.",
-                false,
-                IntermediateUpdateKind.ExecutorCompleted,
-                completed.ExecutorId),
-            WorkflowWarningEvent warning => new IntermediateUpdate(
-                "Workflow",
-                warning.Data as string ?? "The workflow reported a warning.",
-                false,
-                IntermediateUpdateKind.Warning),
-            _ => null,
-        };
-
-        if (update is null)
-        {
-            return false;
-        }
-
-        if (onIntermediateUpdate is not null)
-        {
-            await onIntermediateUpdate(update).ConfigureAwait(false);
-        }
-
-        return true;
-    }
-
-    private static async Task PublishExecutorFailureAsync(
-        ExecutorFailedEvent executorFailedEvent,
-        Func<IntermediateUpdate, Task>? onIntermediateUpdate)
-    {
-        if (onIntermediateUpdate is null)
-        {
-            return;
-        }
-
-        string details = executorFailedEvent.Data?.ToString() ?? "No diagnostic details were supplied.";
-        await onIntermediateUpdate(new IntermediateUpdate(
-            executorFailedEvent.ExecutorId,
-            "Execution failed.",
-            true,
-            IntermediateUpdateKind.ExecutorFailed,
-            executorFailedEvent.ExecutorId,
-            Details: details)).ConfigureAwait(false);
     }
 
     private static InvalidOperationError CreateExecutorFailure(ExecutorFailedEvent executorFailedEvent)

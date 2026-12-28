@@ -169,10 +169,20 @@ public sealed class ScheduledJobRunner(
         UnitResult<IApplicationError> result = await agentChatUseCases.Execute(
                 runtime.Agent,
                 runtime.AgentSession,
+                0,
+                Guid.NewGuid(),
                 [new ChatMessage(ChatRole.User, job.Prompt)],
-                onFinalOutput: messages =>
+                onEvent: runEvent =>
                 {
-                    finalMessages.AddRange(messages);
+                    if (runEvent is AgentChatMessageEvent { IsUser: false } messageEvent)
+                    {
+                        finalMessages.Add(new MessageModel(
+                            false,
+                            messageEvent.Content,
+                            messageEvent.TimestampUtc,
+                            messageEvent.AuthorLabel));
+                    }
+
                     return Task.CompletedTask;
                 },
                 cancellationToken: cancellationToken)

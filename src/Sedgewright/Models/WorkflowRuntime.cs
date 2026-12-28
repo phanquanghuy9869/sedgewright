@@ -33,11 +33,11 @@ public sealed class WorkflowRuntime : IAsyncDisposable
         Description = description;
         Kind = kind;
         ToolDescription = toolDescription;
-        ExecutorDisplayNames = executorDisplayNames is null
-            ? null
-            : new Dictionary<string, string>(executorDisplayNames, StringComparer.Ordinal);
         ManagerExecutorId = managerExecutorId;
         _agentRuntimes = agentRuntimes.ToArray();
+        ExecutorDisplayNames = executorDisplayNames is null
+            ? GetAgentDisplayNames(_agentRuntimes)
+            : new Dictionary<string, string>(executorDisplayNames, StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -66,14 +66,26 @@ public sealed class WorkflowRuntime : IAsyncDisposable
     public string? ToolDescription { get; }
 
     /// <summary>
-    /// Gets the configured display names keyed by workflow executor identifier, when available.
+    /// Gets the agent display names keyed by workflow executor identifier.
     /// </summary>
-    public IReadOnlyDictionary<string, string>? ExecutorDisplayNames { get; }
+    public IReadOnlyDictionary<string, string> ExecutorDisplayNames { get; }
 
     /// <summary>
     /// Gets the manager's workflow executor identifier, when the runtime represents a Magentic orchestration.
     /// </summary>
     public string? ManagerExecutorId { get; }
+
+    private static Dictionary<string, string> GetAgentDisplayNames(IReadOnlyList<AgentRuntime> agentRuntimes)
+    {
+        Dictionary<string, string> displayNames = new(StringComparer.Ordinal);
+        foreach (AgentRuntime agentRuntime in agentRuntimes)
+        {
+            string executorId = agentRuntime.Agent.BindAsExecutor(emitEvents: true).Id;
+            displayNames[executorId] = agentRuntime.Agent.Name ?? executorId;
+        }
+
+        return displayNames;
+    }
 
     /// <inheritdoc />
     public async ValueTask DisposeAsync()

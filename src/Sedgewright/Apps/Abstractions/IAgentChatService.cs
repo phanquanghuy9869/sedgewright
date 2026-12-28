@@ -9,25 +9,31 @@ using Sedgewright.Models;
 namespace Sedgewright.Apps.Abstractions;
 
 /// <summary>
-/// Runs a chat turn for the selected target.
+/// Runs agent chat turns and loads the active agent session transcript.
 /// </summary>
-public interface IChatService
+public interface IAgentChatService
 {
     /// <summary>
-    /// Resolves the selected chat target and executes the corresponding chat pipeline.
+    /// Executes an agent turn and publishes typed transcript events.
     /// </summary>
     Task<UnitResult<IApplicationError>> SendAsync(
-        IChatTarget selectedTarget,
+        AgentDefinition selectedTarget,
         string prompt,
-        Func<IntermediateUpdate, Task>? onIntermediateUpdate = null,
-        Func<List<MessageModel>, Task>? onFinalOutput = null,
+        Func<AgentChatEvent, Task>? onEvent = null,
         Func<ToolApprovalRequestModel, Task<bool>>? onApprovalRequired = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Loads the persisted transcript for the active session of the selected agent.
+    /// </summary>
+    Task<Result<List<AgentChatEvent>, IApplicationError>> GetSelectedAgentSessionTranscriptAsync(
+        AgentDefinition selectedTarget,
         CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Loads the current session transcript for the selected agent target.
     /// </summary>
     Task<Result<List<MessageModel>, IApplicationError>> GetSelectedAgentSessionMessagesAsync(
-        IChatTarget selectedTarget,
+        AgentDefinition selectedTarget,
         CancellationToken cancellationToken = default);
 }

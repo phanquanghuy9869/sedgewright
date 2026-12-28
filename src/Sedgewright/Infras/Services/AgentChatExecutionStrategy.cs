@@ -22,9 +22,10 @@ public sealed class AgentChatExecutionStrategy(ILogger<AgentChatExecutionStrateg
     public async Task<UnitResult<IApplicationError>> Execute(
         AIAgent agent,
         AgentSession session,
+        int agentSessionId,
+        Guid runId,
         List<ChatMessage> messages,
-        Func<IntermediateUpdate, Task>? onIntermediateUpdate = null,
-        Func<List<MessageModel>, Task>? onFinalOutput = null,
+        Func<AgentChatEvent, Task>? onEvent = null,
         Func<ToolApprovalRequestModel, Task<bool>>? onApprovalRequired = null,
         CancellationToken cancellationToken = default)
     {
@@ -41,10 +42,12 @@ public sealed class AgentChatExecutionStrategy(ILogger<AgentChatExecutionStrateg
                 runResult = await RunAgentTurnAsync(
                     agent,
                     session,
+                    agentSessionId,
+                    runId,
                     nextMessages,
                     chunks,
                     source,
-                    onIntermediateUpdate,
+                    onEvent,
                     cancellationToken).ConfigureAwait(false);
 
                 if (runResult.ApprovalRequests.Count > 0)
@@ -53,7 +56,9 @@ public sealed class AgentChatExecutionStrategy(ILogger<AgentChatExecutionStrateg
                         runResult.ApprovalRequests,
                         onApprovalRequired,
                         source,
-                        onIntermediateUpdate,
+                        agentSessionId,
+                        runId,
+                        onEvent,
                         logger).ConfigureAwait(false);
                     continue;
                 }
@@ -65,8 +70,9 @@ public sealed class AgentChatExecutionStrategy(ILogger<AgentChatExecutionStrateg
                 chunks,
                 agent,
                 source,
-                onIntermediateUpdate,
-                onFinalOutput).ConfigureAwait(false);
+                agentSessionId,
+                runId,
+                onEvent).ConfigureAwait(false);
             return UnitResult.Success<IApplicationError>();
         }
         catch (OperationCanceledException)
@@ -82,10 +88,12 @@ public sealed class AgentChatExecutionStrategy(ILogger<AgentChatExecutionStrateg
     private static async Task<AgentRunResult> RunAgentTurnAsync(
         AIAgent agent,
         AgentSession session,
+        int agentSessionId,
+        Guid runId,
         List<ChatMessage> messages,
         List<string> chunks,
         string source,
-        Func<IntermediateUpdate, Task>? onIntermediateUpdate,
+        Func<AgentChatEvent, Task>? onEvent,
         CancellationToken cancellationToken)
     {
         AgentResponseUpdate? lastUpdate = null;
@@ -111,15 +119,20 @@ public sealed class AgentChatExecutionStrategy(ILogger<AgentChatExecutionStrateg
 
                     chunks.Add(textContent.Text);
 
-                    if (onIntermediateUpdate is not null)
+                    if (onEvent is not null)
                     {
-                        await onIntermediateUpdate(new IntermediateUpdate(
-                            source,
-                            textContent.Text,
-                            false,
-                            ExecutorId: update.AgentId,
-                            ResponseId: update.ResponseId,
-                            MessageId: update.MessageId)).ConfigureAwait(false);
+                        await onEvent(new AgentChatActivityEvent(
+                            agentSessionId,
+                            runId,
+                            0,
+                            DateTime.UtcNow,
+                            new IntermediateUpdate(
+                                source,
+                                textContent.Text,
+                                false,
+                                ExecutorId: update.AgentId,
+                                ResponseId: update.ResponseId,
+                                MessageId: update.MessageId))).ConfigureAwait(false);
                     }
 
                     continue;
@@ -130,9 +143,14 @@ public sealed class AgentChatExecutionStrategy(ILogger<AgentChatExecutionStrateg
                     update.AgentId,
                     update.ResponseId,
                     update.MessageId);
-                if (activityUpdate is not null && onIntermediateUpdate is not null)
+                if (activityUpdate is not null && onEvent is not null)
                 {
-                    await onIntermediateUpdate(activityUpdate).ConfigureAwait(false);
+                    await onEvent(new AgentChatActivityEvent(
+                        agentSessionId,
+                        runId,
+                        0,
+                        DateTime.UtcNow,
+                        activityUpdate)).ConfigureAwait(false);
                 }
             }
         }
@@ -144,7 +162,9 @@ public sealed class AgentChatExecutionStrategy(ILogger<AgentChatExecutionStrateg
         List<ToolApprovalRequestContent> approvalRequests,
         Func<ToolApprovalRequestModel, Task<bool>>? onApprovalRequired,
         string source,
-        Func<IntermediateUpdate, Task>? onIntermediateUpdate,
+        int agentSessionId,
+        Guid runId,
+        Func<AgentChatEvent, Task>? onEvent,
         ILogger logger)
     {
         List<ChatMessage> responses = [];
@@ -169,14 +189,19 @@ public sealed class AgentChatExecutionStrategy(ILogger<AgentChatExecutionStrateg
                 approvalModel.CallId,
                 isApproved);
 
-            if (onIntermediateUpdate is not null)
+            if (onEvent is not null)
             {
-                await onIntermediateUpdate(new IntermediateUpdate(
-                    source,
-                    $"{approvalModel.ToolName} was automatically approved.",
-                    false,
-                    IntermediateUpdateKind.ApprovalAutoApproved,
-                    CallId: approvalModel.CallId)).ConfigureAwait(false);
+                await onEvent(new AgentChatActivityEvent(
+                    agentSessionId,
+                    runId,
+                    0,
+                    DateTime.UtcNow,
+                    new IntermediateUpdate(
+                        source,
+                        $"{approvalModel.ToolName} was automatically approved.",
+                        false,
+                        IntermediateUpdateKind.ApprovalAutoApproved,
+                        CallId: approvalModel.CallId))).ConfigureAwait(false);
             }
 
             responses.Add(new ChatMessage(ChatRole.User, [approvalRequest.CreateResponse(isApproved)]));
@@ -190,37 +215,41 @@ public sealed class AgentChatExecutionStrategy(ILogger<AgentChatExecutionStrateg
         List<string> chunks,
         AIAgent agent,
         string source,
-        Func<IntermediateUpdate, Task>? onIntermediateUpdate,
-        Func<List<MessageModel>, Task>? onFinalOutput)
+        int agentSessionId,
+        Guid runId,
+        Func<AgentChatEvent, Task>? onEvent)
     {
-        await PublishFinalOutputAsync(chunks, agent, onFinalOutput).ConfigureAwait(false);
-        if (lastUpdate is not null && onIntermediateUpdate is not null)
+        string aggregatedText = string.Concat(chunks);
+        if (onEvent is not null)
+        {
+            await onEvent(new AgentChatMessageEvent(
+                agentSessionId,
+                runId,
+                0,
+                DateTime.UtcNow,
+                false,
+                aggregatedText,
+                agent.Name)).ConfigureAwait(false);
+        }
+
+        if (lastUpdate is not null && onEvent is not null)
         {
             string? finishReason = lastUpdate.FinishReason?.ToString();
-            await onIntermediateUpdate(new IntermediateUpdate(
-                source,
-                "Agent response finished.",
-                false,
-                IntermediateUpdateKind.ResponseCompleted,
-                lastUpdate.AgentId,
-                lastUpdate.ResponseId,
-                lastUpdate.MessageId,
-                Details: string.IsNullOrWhiteSpace(finishReason) ? null : $"Finish reason: {finishReason}")).ConfigureAwait(false);
+            await onEvent(new AgentChatActivityEvent(
+                agentSessionId,
+                runId,
+                0,
+                DateTime.UtcNow,
+                new IntermediateUpdate(
+                    source,
+                    "Agent response finished.",
+                    false,
+                    IntermediateUpdateKind.ResponseCompleted,
+                    lastUpdate.AgentId,
+                    lastUpdate.ResponseId,
+                    lastUpdate.MessageId,
+                    Details: string.IsNullOrWhiteSpace(finishReason) ? null : $"Finish reason: {finishReason}"))).ConfigureAwait(false);
         }
-    }
-
-    private static Task PublishFinalOutputAsync(
-        List<string> chunks,
-        AIAgent agent,
-        Func<List<MessageModel>, Task>? onFinalOutput)
-    {
-        if (onFinalOutput is null)
-        {
-            return Task.CompletedTask;
-        }
-
-        string aggregatedText = string.Concat(chunks);
-        return onFinalOutput([new MessageModel(false, aggregatedText, DateTime.UtcNow, agent.Name)]);
     }
 
     private sealed record AgentRunResult(

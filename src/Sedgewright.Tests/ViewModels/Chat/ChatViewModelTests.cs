@@ -71,6 +71,38 @@ public sealed class ChatViewModelTests
     }
 
     [Test]
+    public async Task SelectingAgent_RestoresPersistedMessagesAndActivitiesInTranscriptOrder()
+    {
+        Guid runId = Guid.NewGuid();
+        DateTime timestamp = DateTime.UtcNow;
+        FakeChatService chatService = new(
+            () => Task.FromResult(UnitResult.Success<IApplicationError>()))
+        {
+            Transcript =
+            [
+                new AgentChatMessageEvent(0, runId, 1, timestamp, true, "Question", null),
+                new AgentChatActivityEvent(
+                    0,
+                    runId,
+                    2,
+                    timestamp,
+                    new IntermediateUpdate("Test agent", "Used a tool.", false, IntermediateUpdateKind.ToolCall)),
+                new AgentChatMessageEvent(0, runId, 3, timestamp, false, "Answer", "Test agent"),
+            ],
+        };
+        ChatViewModel viewModel = CreateViewModel(chatService);
+
+        await WaitForTranscriptAsync(viewModel, 3);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.TimelineItems[0].Message?.Content, Is.EqualTo("Question"));
+            Assert.That(viewModel.TimelineItems[1].Activity?.Update, Is.EqualTo("Used a tool."));
+            Assert.That(viewModel.TimelineItems[2].Message?.Content, Is.EqualTo("Answer"));
+        }
+    }
+
+    [Test]
     public void SendCommand_HidesUsageAndShowsProviderReasoningByDefault()
     {
         FakeChatService chatService = new(
@@ -199,7 +231,7 @@ public sealed class ChatViewModelTests
             {
                 Func<IntermediateUpdate, Task> update = onIntermediateUpdate ?? throw new InvalidOperationException("Intermediate callback was not provided.");
                 await update(new IntermediateUpdate("Planner", "Initial plan", false, IntermediateUpdateKind.Plan));
-                for (int index = 1; index <= 7; index++)
+                for (int index = 1; index <= 52; index++)
                 {
                     await update(new IntermediateUpdate("Worker", $"Tool activity {index}.", false, IntermediateUpdateKind.ToolCall));
                 }
@@ -227,14 +259,11 @@ public sealed class ChatViewModelTests
         {
             Assert.That(retainedActivities.Select(activity => activity.Update), Is.EqualTo([
                 "Initial plan",
-                "Tool activity 4.",
-                "Tool activity 5.",
-                "Tool activity 6.",
-                "Tool activity 7.",
+                .. Enumerable.Range(4, 49).Select(index => $"Tool activity {index}."),
                 "Revised plan",
                 "Turn completed.",
             ]));
-            Assert.That(retainedActivities.Count(activity => activity.Kind is not IntermediateUpdateKind.Plan and not IntermediateUpdateKind.Replan), Is.EqualTo(5));
+            Assert.That(retainedActivities.Count(activity => activity.Kind is not IntermediateUpdateKind.Plan and not IntermediateUpdateKind.Replan), Is.EqualTo(50));
             Assert.That(retainedActivities.Any(activity => activity.Kind is IntermediateUpdateKind.ApprovalRequested or IntermediateUpdateKind.ApprovalDecided or IntermediateUpdateKind.ApprovalAutoApproved or IntermediateUpdateKind.PlanAutoApproved), Is.False);
             Assert.That(viewModel.TimelineItems.IndexOf(revisedPlan), Is.LessThan(viewModel.TimelineItems.IndexOf(finalAnswer)));
             Assert.That(viewModel.TimelineItems.Last(item => item.Message is not null).Message?.Content, Is.EqualTo("Final answer."));
@@ -253,7 +282,7 @@ public sealed class ChatViewModelTests
                 int currentTurn = ++turn;
                 Func<IntermediateUpdate, Task> update = onIntermediateUpdate ?? throw new InvalidOperationException("Intermediate callback was not provided.");
                 await update(new IntermediateUpdate("Planner", $"Turn {currentTurn} plan", false, IntermediateUpdateKind.Plan));
-                for (int index = 1; index <= 6; index++)
+                for (int index = 1; index <= 51; index++)
                 {
                     await update(new IntermediateUpdate("Worker", $"Turn {currentTurn} event {index}", false, IntermediateUpdateKind.ToolCall));
                 }
@@ -434,11 +463,13 @@ public sealed class ChatViewModelTests
             Model = "test-model",
         };
         FakeChatSessionService sessionService = new() { RestoredTarget = expectedTarget };
+        FakeChatService chatService = new(() => Task.FromResult(UnitResult.Success<IApplicationError>()));
         ChatViewModel viewModel = new(
             new FakeChatTargetDialogService(),
             sessionService,
             new FakeAgentSessionCoordinator(),
-            new FakeChatService(() => Task.FromResult(UnitResult.Success<IApplicationError>())),
+            chatService,
+            chatService,
             NullLogger<ChatViewModel>.Instance);
 
         await viewModel.InitializeAsync();
@@ -455,11 +486,13 @@ public sealed class ChatViewModelTests
             Name = "Test workflow",
         };
         FakeChatSessionService sessionService = new();
+        FakeChatService chatService = new(() => Task.FromResult(UnitResult.Success<IApplicationError>()));
         ChatViewModel viewModel = new(
             new FakeChatTargetDialogService(),
             sessionService,
             new FakeAgentSessionCoordinator(),
-            new FakeChatService(() => Task.FromResult(UnitResult.Success<IApplicationError>())),
+            chatService,
+            chatService,
             NullLogger<ChatViewModel>.Instance)
         {
             SelectedChatTarget = workflow,
@@ -480,14 +513,14 @@ public sealed class ChatViewModelTests
         }
     }
 
-    private static ChatViewModel CreateViewModel(IChatService chatService)
+    private static ChatViewModel CreateViewModel(FakeChatService chatService)
         => CreateViewModel(chatService, new FakeChatSessionService(), new FakeAgentSessionCoordinator());
 
-    private static ChatViewModel CreateViewModel(IChatService chatService, IChatSessionService chatSessionService)
+    private static ChatViewModel CreateViewModel(FakeChatService chatService, IChatSessionService chatSessionService)
         => CreateViewModel(chatService, chatSessionService, new FakeAgentSessionCoordinator());
 
     private static ChatViewModel CreateViewModel(
-        IChatService chatService,
+        FakeChatService chatService,
         IChatSessionService chatSessionService,
         IAgentSessionCoordinator agentSessionCoordinator)
     {
@@ -495,6 +528,7 @@ public sealed class ChatViewModelTests
             new FakeChatTargetDialogService(),
             chatSessionService,
             agentSessionCoordinator,
+            chatService,
             chatService,
             NullLogger<ChatViewModel>.Instance)
         {
@@ -508,6 +542,22 @@ public sealed class ChatViewModelTests
             InputText = "Test prompt",
         };
         return viewModel;
+    }
+
+    private static async Task WaitForTranscriptAsync(ChatViewModel viewModel, int expectedCount)
+    {
+        for (int attempt = 0; attempt < 100; attempt++)
+        {
+            if (viewModel.TimelineItems.Count == expectedCount
+                && viewModel.TimelineItems[0].Message?.Content == "Question")
+            {
+                return;
+            }
+
+            await Task.Delay(10);
+        }
+
+        Assert.Fail("The persisted agent transcript was not loaded.");
     }
 
     private sealed class FakeChatSessionService : IChatSessionService
@@ -567,15 +617,107 @@ public sealed class ChatViewModelTests
 
     private sealed class FakeChatService(
         Func<Task<UnitResult<IApplicationError>>> sendAsync,
-        Func<Func<IntermediateUpdate, Task>?, Func<List<MessageModel>, Task>?, Task>? publishUpdates = null) : IChatService
+        Func<Func<IntermediateUpdate, Task>?, Func<List<MessageModel>, Task>?, Task>? publishUpdates = null)
+        : IAgentChatService, IWorkflowChatService
     {
         public async Task<UnitResult<IApplicationError>> SendAsync(
-            IChatTarget selectedTarget,
+            IOrchestration selectedTarget,
             string prompt,
             Func<IntermediateUpdate, Task>? onIntermediateUpdate = null,
             Func<List<MessageModel>, Task>? onFinalOutput = null,
             Func<ToolApprovalRequestModel, Task<bool>>? onApprovalRequired = null,
             CancellationToken cancellationToken = default)
+        {
+            return await SendWorkflowTurnAsync(onIntermediateUpdate, onFinalOutput);
+        }
+
+        public async Task<UnitResult<IApplicationError>> SendAsync(
+            AgentDefinition selectedTarget,
+            string prompt,
+            Func<AgentChatEvent, Task>? onEvent = null,
+            Func<ToolApprovalRequestModel, Task<bool>>? onApprovalRequired = null,
+            CancellationToken cancellationToken = default)
+        {
+            Guid runId = Guid.NewGuid();
+            long sequenceNumber = 0;
+
+            async Task PublishAsync(AgentChatEvent runEvent)
+            {
+                AgentChatEvent sequencedEvent = runEvent switch
+                {
+                    AgentChatMessageEvent messageEvent => messageEvent with { SequenceNumber = ++sequenceNumber },
+                    AgentChatActivityEvent activityEvent => activityEvent with { SequenceNumber = ++sequenceNumber },
+                    _ => throw new InvalidOperationException("Unknown agent chat event type."),
+                };
+
+                if (onEvent is not null)
+                {
+                    await onEvent(sequencedEvent);
+                }
+            }
+
+            await PublishAsync(new AgentChatMessageEvent(0, runId, 0, DateTime.UtcNow, true, prompt, null));
+            await PublishAsync(new AgentChatActivityEvent(
+                0,
+                runId,
+                0,
+                DateTime.UtcNow,
+                new IntermediateUpdate("Test agent", "Turn started.", false, IntermediateUpdateKind.RunStarted)));
+
+            UnitResult<IApplicationError> result = await SendWorkflowTurnAsync(
+                onIntermediateUpdate: update => PublishAsync(
+                    new AgentChatActivityEvent(0, runId, 0, DateTime.UtcNow, update)),
+                onFinalOutput: async messages =>
+                {
+                    foreach (MessageModel message in messages)
+                    {
+                        await PublishAsync(new AgentChatMessageEvent(
+                            0,
+                            runId,
+                            0,
+                            message.Timestamp,
+                            message.IsUser,
+                            message.Content,
+                            message.AuthorLabel,
+                            IsError: message.IsError,
+                            ErrorDetails: message.ErrorDetails));
+                    }
+                });
+
+            IntermediateUpdate terminalActivity = result.IsSuccess
+                ? new IntermediateUpdate("Test agent", "Turn completed.", false, IntermediateUpdateKind.RunCompleted)
+                : new IntermediateUpdate("Test agent", "The chat turn failed.", true, IntermediateUpdateKind.RunFailed);
+            await PublishAsync(new AgentChatActivityEvent(0, runId, 0, DateTime.UtcNow, terminalActivity));
+
+            if (result.IsFailure)
+            {
+                string failureText = result.Error.Messages.Length > 0
+                    ? string.Join(" | ", result.Error.Messages)
+                    : "The chat turn failed.";
+                string? failureDetails = result.Error switch
+                {
+                    ExceptionError exceptionError => exceptionError.Exception.ToString(),
+                    InvalidOperationError { Details: string details } when !string.IsNullOrWhiteSpace(details) => details,
+                    _ => null,
+                };
+                await PublishAsync(new AgentChatMessageEvent(
+                    0,
+                    runId,
+                    0,
+                    DateTime.UtcNow,
+                    false,
+                    failureDetails is null ? failureText : "The chat turn failed.",
+                    "Test agent",
+                    IsError: failureDetails is not null,
+                    ErrorDetails: failureDetails));
+            }
+
+            return result;
+        }
+
+        private async Task<UnitResult<IApplicationError>> SendWorkflowTurnAsync(
+            Func<IntermediateUpdate, Task>? onIntermediateUpdate,
+            Func<List<MessageModel>, Task>? onFinalOutput)
         {
             if (publishUpdates is not null)
             {
@@ -585,8 +727,15 @@ public sealed class ChatViewModelTests
             return await sendAsync();
         }
 
+        public List<AgentChatEvent> Transcript { get; set; } = [];
+
+        public Task<Result<List<AgentChatEvent>, IApplicationError>> GetSelectedAgentSessionTranscriptAsync(
+            AgentDefinition selectedTarget,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(Result.Success<List<AgentChatEvent>, IApplicationError>(Transcript));
+
         public Task<Result<List<MessageModel>, IApplicationError>> GetSelectedAgentSessionMessagesAsync(
-            IChatTarget selectedTarget,
+            AgentDefinition selectedTarget,
             CancellationToken cancellationToken = default)
             => Task.FromResult(Result.Success<List<MessageModel>, IApplicationError>([]));
     }

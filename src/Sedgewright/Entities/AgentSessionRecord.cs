@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace Sedgewright.Entities;
 
@@ -17,6 +18,8 @@ public sealed class AgentSessionRecord
     public required string Summary { get; set; }
 
     public required string SerializedSessionJson { get; set; }
+
+    public ICollection<AgentTranscriptEntry> TranscriptEntries { get; set; } = [];
 
     public DateTime CreatedAtUtc { get; set; }
 

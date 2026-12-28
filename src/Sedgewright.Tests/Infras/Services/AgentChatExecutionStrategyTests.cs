@@ -18,7 +18,7 @@ namespace Sedgewright.Tests.Infras.Services;
 public sealed class AgentChatExecutionStrategyTests
 {
     [Test]
-    public async Task Execute_StreamsMessageListAndPublishesFinalOutput()
+    public async Task Execute_StreamsTypedEventsAndPublishesCompletedMessage()
     {
         ScriptedAgent agent = new(
         [
@@ -28,24 +28,27 @@ public sealed class AgentChatExecutionStrategyTests
             ],
         ]);
         List<ChatMessage> messages = [new(ChatRole.User, "Say hello")];
-        List<IntermediateUpdate> intermediateUpdates = [];
-        List<List<MessageModel>> finalOutputs = [];
+        List<AgentChatEvent> events = [];
 
         UnitResult<IApplicationError> result = await new AgentChatExecutionStrategy(NullLogger<AgentChatExecutionStrategy>.Instance).Execute(
             agent,
             new TestAgentSession(),
+            17,
+            Guid.NewGuid(),
             messages,
-            update =>
+            runEvent =>
             {
-                intermediateUpdates.Add(update);
-                return Task.CompletedTask;
-            },
-            output =>
-            {
-                finalOutputs.Add(output);
+                events.Add(runEvent);
                 return Task.CompletedTask;
             });
 
+        IntermediateUpdate[] intermediateUpdates = events
+            .OfType<AgentChatActivityEvent>()
+            .Select(runEvent => runEvent.Activity)
+            .ToArray();
+        AgentChatMessageEvent finalMessage = events
+            .OfType<AgentChatMessageEvent>()
+            .Single(runEvent => !runEvent.IsUser);
         using (Assert.EnterMultipleScope())
         {
             Assert.That(result.IsSuccess, Is.True);
@@ -54,8 +57,7 @@ public sealed class AgentChatExecutionStrategyTests
             Assert.That(intermediateUpdates.Select(update => update.Update).ToList(), Has.Count.EqualTo(3));
             Assert.That(intermediateUpdates.Take(2).All(update => update.Kind == IntermediateUpdateKind.Text), Is.True);
             Assert.That(intermediateUpdates[2].Kind, Is.EqualTo(IntermediateUpdateKind.ResponseCompleted));
-            Assert.That(finalOutputs, Has.Count.EqualTo(1));
-            Assert.That(finalOutputs[0][0].Content, Is.EqualTo("Hello world"));
+            Assert.That(finalMessage.Content, Is.EqualTo("Hello world"));
         }
     }
 
@@ -83,24 +85,27 @@ public sealed class AgentChatExecutionStrategyTests
             FinishReason = ChatFinishReason.Stop,
         };
         ScriptedAgent agent = new([[update]]);
-        List<IntermediateUpdate> intermediateUpdates = [];
-        List<List<MessageModel>> finalOutputs = [];
+        List<AgentChatEvent> events = [];
 
         UnitResult<IApplicationError> result = await new AgentChatExecutionStrategy(NullLogger<AgentChatExecutionStrategy>.Instance).Execute(
             agent,
             new TestAgentSession(),
+            17,
+            Guid.NewGuid(),
             [new ChatMessage(ChatRole.User, "Search safely")],
-            update =>
+            runEvent =>
             {
-                intermediateUpdates.Add(update);
-                return Task.CompletedTask;
-            },
-            output =>
-            {
-                finalOutputs.Add(output);
+                events.Add(runEvent);
                 return Task.CompletedTask;
             });
 
+        IntermediateUpdate[] intermediateUpdates = events
+            .OfType<AgentChatActivityEvent>()
+            .Select(runEvent => runEvent.Activity)
+            .ToArray();
+        AgentChatMessageEvent finalMessage = events
+            .OfType<AgentChatMessageEvent>()
+            .Single(runEvent => !runEvent.IsUser);
         IntermediateUpdate textUpdate = intermediateUpdates.Single(item => item.Kind == IntermediateUpdateKind.Text);
         IntermediateUpdate reasoningUpdate = intermediateUpdates.Single(item => item.Kind == IntermediateUpdateKind.Reasoning);
         IntermediateUpdate toolUpdate = intermediateUpdates.Single(item => item.Kind == IntermediateUpdateKind.ToolCall);
@@ -108,7 +113,7 @@ public sealed class AgentChatExecutionStrategyTests
         using (Assert.EnterMultipleScope())
         {
             Assert.That(result.IsSuccess, Is.True);
-            Assert.That(finalOutputs.Single().Single().Content, Is.EqualTo("User-facing answer."));
+            Assert.That(finalMessage.Content, Is.EqualTo("User-facing answer."));
             Assert.That(textUpdate.ExecutorId, Is.EqualTo("agent-7"));
             Assert.That(textUpdate.ResponseId, Is.EqualTo("response-42"));
             Assert.That(textUpdate.MessageId, Is.EqualTo("message-42"));
@@ -120,7 +125,7 @@ public sealed class AgentChatExecutionStrategyTests
             Assert.That(toolResultUpdate.CallId, Is.EqualTo("call-42"));
             Assert.That(toolResultUpdate.Details, Does.Contain("\"matches\": 3"));
             Assert.That(toolResultUpdate.Details, Does.Contain("\"path\": \"src/Program.cs\""));
-            Assert.That(finalOutputs.Single().Single().Content, Does.Not.Contain("private provider reasoning"));
+            Assert.That(finalMessage.Content, Does.Not.Contain("private provider reasoning"));
         }
     }
 
@@ -141,11 +146,19 @@ public sealed class AgentChatExecutionStrategyTests
             [new AgentResponseUpdate(ChatRole.Assistant, "after") { FinishReason = ChatFinishReason.Stop }],
         ]);
         bool callbackWasInvoked = false;
+        List<AgentChatEvent> events = [];
 
         UnitResult<IApplicationError> result = await new AgentChatExecutionStrategy(NullLogger<AgentChatExecutionStrategy>.Instance).Execute(
             agent,
             new TestAgentSession(),
+            17,
+            Guid.NewGuid(),
             [new ChatMessage(ChatRole.User, "Use the tool")],
+            onEvent: runEvent =>
+            {
+                events.Add(runEvent);
+                return Task.CompletedTask;
+            },
             onApprovalRequired: request =>
             {
                 callbackWasInvoked = true;
@@ -158,17 +171,13 @@ public sealed class AgentChatExecutionStrategyTests
                     Assert.That(request.Summary, Is.EqualTo("Approve search?"));
                 }
                 return Task.FromResult(false);
-            },
-            onFinalOutput: output =>
-            {
-                Assert.That(output.Select(message => message.Content).ToList(), Is.EqualTo(["after"]));
-                return Task.CompletedTask;
             });
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(result.IsSuccess, Is.True);
             Assert.That(callbackWasInvoked, Is.False);
+            Assert.That(events.OfType<AgentChatMessageEvent>().Single().Content, Is.EqualTo("after"));
             Assert.That(agent.ReceivedMessages, Has.Count.EqualTo(2));
             Assert.That(agent.ReceivedMessages[1], Has.Count.EqualTo(1));
             Assert.That(agent.ReceivedMessages[1][0].Role, Is.EqualTo(ChatRole.User));
@@ -189,15 +198,17 @@ public sealed class AgentChatExecutionStrategyTests
                 new List<AIContent> { new TextContent("Before "), approvalRequest })],
             [new AgentResponseUpdate(ChatRole.Assistant, "after") { FinishReason = ChatFinishReason.Stop }],
         ]);
-        List<List<MessageModel>> finalOutputs = [];
+        List<AgentChatEvent> events = [];
 
         UnitResult<IApplicationError> result = await new AgentChatExecutionStrategy(NullLogger<AgentChatExecutionStrategy>.Instance).Execute(
             agent,
             new TestAgentSession(),
+            17,
+            Guid.NewGuid(),
             [new ChatMessage(ChatRole.User, "Use the tool")],
-            onFinalOutput: output =>
+            onEvent: runEvent =>
             {
-                finalOutputs.Add(output);
+                events.Add(runEvent);
                 return Task.CompletedTask;
             });
 
@@ -208,7 +219,7 @@ public sealed class AgentChatExecutionStrategyTests
             Assert.That(agent.ReceivedMessages[1], Has.Count.EqualTo(1));
             Assert.That(agent.ReceivedMessages[1][0].Role, Is.EqualTo(ChatRole.User));
             Assert.That(agent.ReceivedMessages[1][0].Contents.Single(), Is.TypeOf<ToolApprovalResponseContent>());
-            Assert.That(finalOutputs.SelectMany(output => output).Select(message => message.Content).ToList(), Is.EqualTo(["Before after"]));
+            Assert.That(events.OfType<AgentChatMessageEvent>().Single().Content, Is.EqualTo("Before after"));
         }
     }
 
@@ -230,6 +241,8 @@ public sealed class AgentChatExecutionStrategyTests
         UnitResult<IApplicationError> result = await new AgentChatExecutionStrategy(NullLogger<AgentChatExecutionStrategy>.Instance).Execute(
             agent,
             new TestAgentSession(),
+            17,
+            Guid.NewGuid(),
             [new ChatMessage(ChatRole.User, "Start")]);
 
         using (Assert.EnterMultipleScope())
