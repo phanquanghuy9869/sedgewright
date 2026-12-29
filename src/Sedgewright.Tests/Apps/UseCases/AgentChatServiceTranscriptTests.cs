@@ -66,7 +66,7 @@ public sealed class AgentChatServiceTranscriptTests
             sessionRepository,
             transcriptRepository,
             coordinator,
-            new AgentChatTurnStrategy(
+            new AgentChatTurn(
                 sessionRepository,
                 transcriptRepository,
                 coordinator,

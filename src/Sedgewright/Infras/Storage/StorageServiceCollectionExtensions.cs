@@ -49,9 +49,11 @@ public static class StorageServiceCollectionExtensions
         services.AddSingleton<IAgentSessionCoordinator, AgentSessionCoordinator>();
         services.AddSingleton<IAgentChatExecutionStrategy, AgentChatExecutionStrategy>();
         services.AddSingleton<AgentChatUseCases>();
-        services.AddSingleton<AgentChatTurnStrategy>();
+        services.AddSingleton<AgentChatTurn>();
         services.AddSingleton<IAgentChatService, AgentChatService>();
         services.AddSingleton<IWorkflowChatService, WorkflowChatService>();
+        services.AddSingleton<IChatTurnStrategy, AgentChatTurnStrategy>();
+        services.AddSingleton<IChatTurnStrategy, WorkflowChatTurnStrategy>();
         return services;
     }
 }

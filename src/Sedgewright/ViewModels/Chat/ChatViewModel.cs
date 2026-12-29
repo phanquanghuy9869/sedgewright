@@ -28,7 +28,7 @@ public sealed class ChatViewModel : ViewModelBase
     private readonly IAgentSessionCoordinator _agentSessionCoordinator;
     private readonly IChatTargetCatalogService? _chatTargetCatalog;
     private readonly IAgentChatService _agentChatService;
-    private readonly IWorkflowChatService _workflowChatService;
+    private readonly IReadOnlyList<IChatTurnStrategy> _turnStrategies;
     private readonly ILogger<ChatViewModel> _logger;
     private readonly AsyncRelayCommand _sendCommand;
     private readonly AsyncRelayCommand _cancelCommand;
@@ -59,7 +59,7 @@ public sealed class ChatViewModel : ViewModelBase
         IAgentSessionCoordinator agentSessionCoordinator,
         IChatTargetCatalogService? chatTargetCatalog,
         IAgentChatService agentChatService,
-        IWorkflowChatService workflowChatService,
+        IEnumerable<IChatTurnStrategy> turnStrategies,
         ILogger<ChatViewModel> logger)
     {
         _chatTargetDialogService = chatTargetDialogService;
@@ -67,7 +67,7 @@ public sealed class ChatViewModel : ViewModelBase
         _agentSessionCoordinator = agentSessionCoordinator;
         _chatTargetCatalog = chatTargetCatalog;
         _agentChatService = agentChatService;
-        _workflowChatService = workflowChatService;
+        _turnStrategies = [.. turnStrategies];
         _logger = logger;
 
         TimelineItems =
@@ -92,7 +92,7 @@ public sealed class ChatViewModel : ViewModelBase
         IChatSessionService chatSessionService,
         IAgentSessionCoordinator agentSessionCoordinator,
         IAgentChatService agentChatService,
-        IWorkflowChatService workflowChatService,
+        IEnumerable<IChatTurnStrategy> turnStrategies,
         ILogger<ChatViewModel> logger)
         : this(
             chatTargetDialogService,
@@ -100,7 +100,7 @@ public sealed class ChatViewModel : ViewModelBase
             agentSessionCoordinator,
             null,
             agentChatService,
-            workflowChatService,
+            turnStrategies,
             logger)
     {
     }
@@ -608,17 +608,20 @@ public sealed class ChatViewModel : ViewModelBase
 
         InputText = string.Empty;
         IsBusy = true;
-        bool isAgentChat = selectedTarget is AgentDefinition;
 
         CancellationTokenSource cancellationTokenSource = new();
         _activeCancellationTokenSource = cancellationTokenSource;
         ChatTargetDisplayInfo displayInfo = ChatTargetDisplayInfo.From(selectedTarget);
         string runningStatus = $"Running {displayInfo.Label}...";
         LiveChatTurn liveTurn = new(runningStatus);
+        ChatTurnUiCallbacks callbacks = new(
+            addUserMessage: message => RunForLiveTurnAsync(liveTurn,
+                () => TimelineItems.Add(ChatTimelineItem.ForMessage(message))),
+            applyUpdate: update => ApplyIntermediateUpdate(update, liveTurn),
+            applyReplies: messages => ApplyFinalOutput(messages, prompt, liveTurn),
+            requestApproval: HandleApprovalRequiredAsync);
         long startedAt = Stopwatch.GetTimestamp();
         string outcome = "success";
-        bool agentRunFailedEventReceived = false;
-        bool agentRunCanceledEventReceived = false;
         using Activity? activity = SedgewrightTelemetry.StartChatTurn();
         _logger.LogInformation("Chat turn started.");
         try
@@ -626,103 +629,25 @@ public sealed class ChatViewModel : ViewModelBase
             await RunOnUiThreadAsync(() =>
             {
                 _liveTurn = liveTurn;
-                if (!isAgentChat)
-                {
-                    MessageModel userMessage = new(true, prompt, DateTime.UtcNow);
-                    TimelineItems.Add(ChatTimelineItem.ForMessage(userMessage));
-                    AddTimelineActivity(new IntermediateUpdate(
-                        displayInfo.Label,
-                        "Turn started.",
-                        false,
-                        IntermediateUpdateKind.RunStarted));
-                }
-
                 StatusText = runningStatus;
             });
 
-            UnitResult<IApplicationError> result;
-            if (selectedTarget is AgentDefinition agentDefinition)
-            {
-                result = await _agentChatService.SendAsync(
-                    agentDefinition,
+            IChatTurnStrategy? strategy = _turnStrategies.FirstOrDefault(candidate => candidate.CanRun(selectedTarget));
+            UnitResult<IApplicationError> result = strategy is null
+                ? UnitResult.Failure<IApplicationError>(new InvalidOperationError(["Unsupported chat target."]))
+                : await strategy.RunAsync(
+                    selectedTarget,
+                    displayInfo.Label,
                     prompt,
-                    onEvent: async runEvent =>
-                    {
-                        if (runEvent is AgentChatActivityEvent { Activity.Kind: IntermediateUpdateKind.RunFailed })
-                        {
-                            agentRunFailedEventReceived = true;
-                        }
-                        else if (runEvent is AgentChatActivityEvent { Activity.Kind: IntermediateUpdateKind.RunCanceled })
-                        {
-                            agentRunCanceledEventReceived = true;
-                        }
+                    callbacks,
+                    cancellationTokenSource.Token);
 
-                        await ApplyAgentEventAsync(runEvent, liveTurn);
-                    },
-                    onApprovalRequired: request => HandleApprovalRequiredAsync(request),
-                    cancellationToken: cancellationTokenSource.Token);
-            }
-            else if (selectedTarget is IOrchestration orchestration)
-            {
-                result = await _workflowChatService.SendAsync(
-                    orchestration,
-                    prompt,
-                    onIntermediateUpdate: update => ApplyIntermediateUpdate(update, liveTurn),
-                    onFinalOutput: messages => ApplyFinalOutput(messages, prompt, liveTurn),
-                    onApprovalRequired: request => HandleApprovalRequiredAsync(request),
-                    cancellationToken: cancellationTokenSource.Token);
-            }
-            else
-            {
-                result = UnitResult.Failure<IApplicationError>(
-                    new InvalidOperationError(["Unsupported chat target."]));
-            }
-
-            if (result.IsFailure)
+            bool runSucceeded = await ProcessRunResultAsync(result, displayInfo, callbacks, liveTurn, activity);
+            if (!runSucceeded)
             {
                 outcome = "failure";
-                activity?.SetStatus(ActivityStatusCode.Error);
-                _logger.LogError($"Chat turn returned an application failure. {string.Join(" | ", result.Error.Messages)}");
-                string failureText = result.Error.Messages.Length > 0
-                    ? string.Join(" | ", result.Error.Messages)
-                    : $"{displayInfo.Label} failed.";
-                string? failureDetails = GetFailureDetails(result.Error);
-                string displayedFailureText = failureDetails is null
-                    ? failureText
-                    : "The chat turn failed.";
-
-                await RunForLiveTurnAsync(liveTurn, () =>
-                {
-                    ClearStreamingMessages();
-                    StatusText = displayedFailureText;
-                    if (!isAgentChat || !agentRunFailedEventReceived)
-                    {
-                        AddTimelineActivity(new IntermediateUpdate(
-                            displayInfo.Label,
-                            "The chat turn failed.",
-                            true,
-                            IntermediateUpdateKind.RunFailed));
-                        MessageModel failureMessage = CreateFailureMessage(displayedFailureText, failureDetails);
-                        TimelineItems.Add(ChatTimelineItem.ForMessage(failureMessage));
-                    }
-                });
                 return;
             }
-
-            await RunForLiveTurnAsync(liveTurn, () =>
-            {
-                ClearStreamingMessages();
-                StatusText = $"Completed {displayInfo.Label}.";
-                if (!isAgentChat)
-                {
-                    AddTimelineActivity(new IntermediateUpdate(
-                        displayInfo.Label,
-                        "Turn completed.",
-                        false,
-                        IntermediateUpdateKind.RunCompleted));
-                }
-            });
-            _logger.LogInformation("Chat turn completed.");
         }
         catch (OperationCanceledException)
         {
@@ -732,14 +657,6 @@ public sealed class ChatViewModel : ViewModelBase
             {
                 ClearStreamingMessages();
                 StatusText = "The chat turn was canceled.";
-                if (!isAgentChat || !agentRunCanceledEventReceived)
-                {
-                    AddTimelineActivity(new IntermediateUpdate(
-                        displayInfo.Label,
-                        "Turn canceled.",
-                        false,
-                        IntermediateUpdateKind.RunCanceled));
-                }
             });
         }
         catch (Exception exception)
@@ -784,6 +701,52 @@ public sealed class ChatViewModel : ViewModelBase
                 IsBusy = false;
             });
         }
+    }
+
+    private async Task<bool> ProcessRunResultAsync(
+        UnitResult<IApplicationError> result,
+        ChatTargetDisplayInfo displayInfo,
+        ChatTurnUiCallbacks callbacks,
+        LiveChatTurn liveTurn,
+        Activity? activity)
+    {
+        if (result.IsFailure)
+        {
+            activity?.SetStatus(ActivityStatusCode.Error);
+            _logger.LogError($"Chat turn returned an application failure. {string.Join(" | ", result.Error.Messages)}");
+            string failureText = result.Error.Messages.Length > 0
+                ? string.Join(" | ", result.Error.Messages)
+                : $"{displayInfo.Label} failed.";
+            string? failureDetails = GetFailureDetails(result.Error);
+            string displayedFailureText = failureDetails is null
+                ? failureText
+                : "The chat turn failed.";
+
+            await RunForLiveTurnAsync(liveTurn, () =>
+            {
+                ClearStreamingMessages();
+                StatusText = displayedFailureText;
+                if (!callbacks.FailureReported)
+                {
+                    AddTimelineActivity(new IntermediateUpdate(
+                        displayInfo.Label,
+                        "The chat turn failed.",
+                        true,
+                        IntermediateUpdateKind.RunFailed));
+                    MessageModel failureMessage = CreateFailureMessage(displayedFailureText, failureDetails);
+                    TimelineItems.Add(ChatTimelineItem.ForMessage(failureMessage));
+                }
+            });
+            return false;
+        }
+
+        await RunForLiveTurnAsync(liveTurn, () =>
+        {
+            ClearStreamingMessages();
+            StatusText = $"Completed {displayInfo.Label}.";
+        });
+        _logger.LogInformation("Chat turn completed.");
+        return true;
     }
 
     private async Task CancelAsync()
@@ -887,155 +850,72 @@ public sealed class ChatViewModel : ViewModelBase
         approvalTaskSource.TrySetResult(isApproved);
     }
 
-    private async Task ApplyAgentEventAsync(AgentChatEvent runEvent, LiveChatTurn liveTurn)
+    private Task ApplyIntermediateUpdate(IntermediateUpdate update, LiveChatTurn liveTurn)
+        => RunForLiveTurnAsync(liveTurn, () => update.Apply(
+            liveTurn,
+            canShowError: !HasApprovalRequest && _activeCancellationTokenSource?.IsCancellationRequested != true,
+            showError: message => StatusText = message,
+            showStatus: ShowLiveStatus,
+            appendReasoning: AppendReasoning,
+            appendText: AppendText,
+            completeResponse: CompleteResponse,
+            addActivity: AddTimelineActivity,
+            replaceActivity: ReplaceTimelineActivity));
+
+    private void AppendReasoning(IntermediateUpdate update)
     {
-        if (_agentSessionCoordinator.ActiveAgentRuntime.HasValue
-            && _agentSessionCoordinator.ActiveAgentRuntime.Value.AgentRecordId != runEvent.AgentSessionId)
+        (string Source, string? ExecutorId, string? ResponseId, string? MessageId) identity = GetStreamIdentity(update);
+        if (_streamingReasoningMessagesByIdentity.TryGetValue(identity, out MessageModel? reasoningMessage))
         {
+            reasoningMessage.AppendContent(update.Update);
             return;
         }
 
-        switch (runEvent)
+        reasoningMessage = new MessageModel(false, update.Update, DateTime.UtcNow, identity.Source)
         {
-            case AgentChatActivityEvent activityEvent:
-                await ApplyIntermediateUpdate(activityEvent.Activity, liveTurn);
-                break;
-            case AgentChatMessageEvent { IsUser: true } userMessage:
-                await RunForLiveTurnAsync(liveTurn, () =>
-                    TimelineItems.Add(ChatTimelineItem.ForMessage(new MessageModel(
-                        true,
-                        userMessage.Content,
-                        userMessage.TimestampUtc))));
-                break;
-            case AgentChatMessageEvent assistantMessage:
-                MessageModel message = new(
-                    false,
-                    assistantMessage.Content,
-                    assistantMessage.TimestampUtc,
-                    assistantMessage.AuthorLabel)
-                {
-                    IsError = assistantMessage.IsError,
-                    ErrorDetails = assistantMessage.ErrorDetails,
-                };
-                await ApplyFinalOutput([message], string.Empty, liveTurn);
-                break;
+            IsInProgress = true,
+            IsReasoning = true,
+        };
+        _streamingReasoningMessagesByIdentity[identity] = reasoningMessage;
+        TimelineItems.Add(ChatTimelineItem.ForMessage(reasoningMessage));
+    }
+
+    private void AppendText(IntermediateUpdate update)
+    {
+        (string Source, string? ExecutorId, string? ResponseId, string? MessageId) identity = GetStreamIdentity(update);
+        if (_streamingMessagesByIdentity.TryGetValue(identity, out MessageModel? streamingMessage))
+        {
+            streamingMessage.AppendContent(update.Update);
+            return;
+        }
+
+        streamingMessage = new MessageModel(false, update.Update, DateTime.UtcNow, identity.Source)
+        {
+            IsInProgress = true,
+        };
+        _streamingMessagesByIdentity[identity] = streamingMessage;
+        StreamingMessages.Add(streamingMessage);
+        TimelineItems.Add(ChatTimelineItem.ForMessage(streamingMessage));
+        OnPropertyChanged(nameof(HasStreamingMessages));
+    }
+
+    private void CompleteResponse(IntermediateUpdate update)
+    {
+        (string Source, string? ExecutorId, string? ResponseId, string? MessageId) identity = GetStreamIdentity(update);
+        if (_streamingMessagesByIdentity.Remove(identity, out MessageModel? completedMessage))
+        {
+            completedMessage.IsInProgress = false;
+        }
+
+        if (_streamingReasoningMessagesByIdentity.Remove(identity, out MessageModel? completedReasoningMessage))
+        {
+            completedReasoningMessage.IsInProgress = false;
         }
     }
 
-    private async Task ApplyIntermediateUpdate(IntermediateUpdate update, LiveChatTurn liveTurn)
-    {
-        await RunForLiveTurnAsync(liveTurn, () =>
-        {
-            if (update.Kind == IntermediateUpdateKind.Usage)
-            {
-                liveTurn.RecordUsage(update);
-                return;
-            }
-
-            if (update.Kind == IntermediateUpdateKind.Reasoning)
-            {
-                string reasoningSource = NormalizeSource(update.Source);
-                (string Source, string? ExecutorId, string? ResponseId, string? MessageId) reasoningIdentity =
-                    (reasoningSource, update.ExecutorId, update.ResponseId, update.MessageId);
-                if (_streamingReasoningMessagesByIdentity.TryGetValue(reasoningIdentity, out MessageModel? reasoningMessage))
-                {
-                    reasoningMessage.AppendContent(update.Update);
-                }
-                else
-                {
-                    reasoningMessage = new MessageModel(false, update.Update, DateTime.UtcNow, reasoningSource)
-                    {
-                        IsInProgress = true,
-                        IsReasoning = true,
-                    };
-                    _streamingReasoningMessagesByIdentity[reasoningIdentity] = reasoningMessage;
-                    TimelineItems.Add(ChatTimelineItem.ForMessage(reasoningMessage));
-                }
-
-                return;
-            }
-
-            bool isTool = update.Kind is IntermediateUpdateKind.ToolCall or IntermediateUpdateKind.ToolResult;
-            if (update.IsError && !HasApprovalRequest && _activeCancellationTokenSource?.IsCancellationRequested != true)
-            {
-                StatusText = isTool ? "Tool call failed." : update.Update;
-                liveTurn.IsProgressBlocked = true;
-            }
-
-            if (update.Kind is IntermediateUpdateKind.RunCompleted or IntermediateUpdateKind.RunFailed or IntermediateUpdateKind.RunCanceled)
-            {
-                liveTurn.IsProgressBlocked = true;
-            }
-
-            if (isTool)
-            {
-                if (liveTurn.UpdateTool(update) is { } tool)
-                {
-                    if (tool.Previous is null)
-                    {
-                        AddTimelineActivity(tool.Current);
-                    }
-                    else
-                    {
-                        ReplaceTimelineActivity(tool.Previous, tool.Current);
-                    }
-
-                    ShowLiveStatus(liveTurn);
-                }
-
-                return;
-            }
-
-            if (liveTurn.ObserveProgress(update))
-            {
-                ShowLiveStatus(liveTurn);
-            }
-
-            if (update.Kind == IntermediateUpdateKind.ResponseCompleted)
-            {
-                (string Source, string? ExecutorId, string? ResponseId, string? MessageId) completedIdentity =
-                    (NormalizeSource(update.Source), update.ExecutorId, update.ResponseId, update.MessageId);
-                if (_streamingMessagesByIdentity.Remove(completedIdentity, out MessageModel? completedMessage))
-                {
-                    completedMessage.IsInProgress = false;
-                }
-
-                if (_streamingReasoningMessagesByIdentity.Remove(completedIdentity, out MessageModel? completedReasoningMessage))
-                {
-                    completedReasoningMessage.IsInProgress = false;
-                }
-
-                AddTimelineActivity(update);
-                return;
-            }
-
-            if (update.Kind != IntermediateUpdateKind.Text)
-            {
-                AddTimelineActivity(update);
-                return;
-            }
-
-            string source = NormalizeSource(update.Source);
-            (string Source, string? ExecutorId, string? ResponseId, string? MessageId) identity =
-                (source, update.ExecutorId, update.ResponseId, update.MessageId);
-
-            if (_streamingMessagesByIdentity.TryGetValue(identity, out MessageModel? streamingMessage))
-            {
-                streamingMessage.AppendContent(update.Update);
-                return;
-            }
-
-            streamingMessage = new MessageModel(false, update.Update, DateTime.UtcNow, source)
-            {
-                IsInProgress = true,
-            };
-
-            _streamingMessagesByIdentity[identity] = streamingMessage;
-            StreamingMessages.Add(streamingMessage);
-            TimelineItems.Add(ChatTimelineItem.ForMessage(streamingMessage));
-            OnPropertyChanged(nameof(HasStreamingMessages));
-        });
-    }
+    private static (string Source, string? ExecutorId, string? ResponseId, string? MessageId) GetStreamIdentity(
+        IntermediateUpdate update)
+        => (NormalizeSource(update.Source), update.ExecutorId, update.ResponseId, update.MessageId);
 
     private void AddTimelineActivity(IntermediateUpdate update)
     {

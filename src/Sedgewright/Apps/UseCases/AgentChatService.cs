@@ -22,13 +22,13 @@ public sealed class AgentChatService(
     IAgentSessionRepository agentSessionRepository,
     IAgentTranscriptRepository agentTranscriptRepository,
     IAgentSessionCoordinator agentSessionCoordinator,
-    AgentChatTurnStrategy agentChatTurnStrategy) : IAgentChatService
+    AgentChatTurn agentChatTurn) : IAgentChatService
 {
     private readonly IAgentDefinitionRepository _agentRepository = agentRepository;
     private readonly IAgentSessionRepository _agentSessionRepository = agentSessionRepository;
     private readonly IAgentTranscriptRepository _agentTranscriptRepository = agentTranscriptRepository;
     private readonly IAgentSessionCoordinator _agentSessionCoordinator = agentSessionCoordinator;
-    private readonly AgentChatTurnStrategy _agentChatTurnStrategy = agentChatTurnStrategy;
+    private readonly AgentChatTurn _agentChatTurn = agentChatTurn;
 
     /// <inheritdoc />
     public async Task<UnitResult<IApplicationError>> SendAsync(
@@ -45,7 +45,7 @@ public sealed class AgentChatService(
                 new InvalidOperationError(["Selected chat target is not an available agent."]));
         }
 
-        return await _agentChatTurnStrategy.ExecuteAsync(
+        return await _agentChatTurn.ExecuteAsync(
             resolvedTarget,
             prompt,
             onEvent,

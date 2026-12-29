@@ -7,6 +7,7 @@ using CSharpFunctionalExtensions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sedgewright.Apps.Abstractions;
+using Sedgewright.Apps.UseCases;
 using Sedgewright.Entities;
 using Sedgewright.Infras.MAF.Extensions;
 using Sedgewright.Models;
@@ -609,6 +610,40 @@ public sealed class ChatViewModelTests
     }
 
     [Test]
+    public void SendCommand_WhenWorkflowIsCanceled_AddsOneCanceledRow()
+    {
+        FakeChatService chatService = new(
+            () => Task.FromException<UnitResult<IApplicationError>>(new OperationCanceledException()));
+        ChatViewModel viewModel = CreateViewModel(chatService);
+        viewModel.SelectedChatTarget = new ConcurrentOrchestration { Id = 1, Name = "Parallel workers" };
+
+        viewModel.SendCommand.Execute(null);
+
+        Assert.That(
+            viewModel.TimelineItems.Where(item => item.IsActivity).Select(item => item.Activity!.Update),
+            Is.EqualTo(["Turn started.", "Turn canceled."]));
+    }
+
+    [Test]
+    public void SendCommand_WhenWorkflowFails_AddsOneFailedRowBeforeTheErrorMessage()
+    {
+        const string failure = "The workflow is unavailable.";
+        FakeChatService chatService = new(() => Task.FromResult(
+            UnitResult.Failure<IApplicationError>(new GenericError([failure]))));
+        ChatViewModel viewModel = CreateViewModel(chatService);
+        viewModel.SelectedChatTarget = new ConcurrentOrchestration { Id = 1, Name = "Parallel workers" };
+
+        viewModel.SendCommand.Execute(null);
+
+        ChatTimelineItem failedRow = viewModel.TimelineItems.Single(
+            item => item.Activity?.Kind == IntermediateUpdateKind.RunFailed);
+        ChatTimelineItem errorMessage = viewModel.TimelineItems.Single(item => item.Message?.Content == failure);
+        Assert.That(
+            viewModel.TimelineItems.IndexOf(failedRow),
+            Is.LessThan(viewModel.TimelineItems.IndexOf(errorMessage)));
+    }
+
+    [Test]
     public void NewSessionCommand_CreatesAgentSessionAndResetsChatScreen()
     {
         FakeChatSessionService sessionService = new();
@@ -670,7 +705,7 @@ public sealed class ChatViewModelTests
             sessionService,
             new FakeAgentSessionCoordinator(),
             chatService,
-            chatService,
+            CreateTurnStrategies(chatService, new FakeAgentSessionCoordinator()),
             NullLogger<ChatViewModel>.Instance);
 
         await viewModel.InitializeAsync();
@@ -693,7 +728,7 @@ public sealed class ChatViewModelTests
             sessionService,
             new FakeAgentSessionCoordinator(),
             chatService,
-            chatService,
+            CreateTurnStrategies(chatService, new FakeAgentSessionCoordinator()),
             NullLogger<ChatViewModel>.Instance)
         {
             SelectedChatTarget = workflow,
@@ -714,6 +749,11 @@ public sealed class ChatViewModelTests
         }
     }
 
+    private static IChatTurnStrategy[] CreateTurnStrategies(
+        FakeChatService chatService,
+        IAgentSessionCoordinator agentSessionCoordinator)
+        => [new AgentChatTurnStrategy(chatService, agentSessionCoordinator), new WorkflowChatTurnStrategy(chatService)];
+
     private static ChatViewModel CreateViewModel(FakeChatService chatService)
         => CreateViewModel(chatService, new FakeChatSessionService(), new FakeAgentSessionCoordinator());
 
@@ -730,7 +770,7 @@ public sealed class ChatViewModelTests
             chatSessionService,
             agentSessionCoordinator,
             chatService,
-            chatService,
+            CreateTurnStrategies(chatService, agentSessionCoordinator),
             NullLogger<ChatViewModel>.Instance)
         {
             SelectedChatTarget = new AgentDefinition
