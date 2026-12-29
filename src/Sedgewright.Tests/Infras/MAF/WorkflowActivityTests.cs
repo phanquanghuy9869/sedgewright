@@ -37,6 +37,31 @@ public sealed class WorkflowActivityTests
     }
 
     [Test]
+    public async Task ResponseUpdate_ForwardsTypedUsageToTheLiveWorkflowCallback()
+    {
+        List<IntermediateUpdate> updates = [];
+        WorkflowActivityPublisher publisher = new(Collect(updates));
+        AgentResponseUpdate response = new(ChatRole.Assistant,
+        [
+            new UsageContent(new UsageDetails { InputTokenCount = 13, OutputTokenCount = 7 }),
+        ])
+        {
+            ResponseId = "response-1",
+        };
+
+        await publisher.TryPublishAsync(new AgentResponseUpdateEvent("executor-1", response));
+
+        IntermediateUpdate usage = updates.Single();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(usage.Kind, Is.EqualTo(IntermediateUpdateKind.Usage));
+            Assert.That(usage.ReportedTokenCount, Is.EqualTo(20));
+            Assert.That(usage.ExecutorId, Is.EqualTo("executor-1"));
+            Assert.That(usage.ResponseId, Is.EqualTo("response-1"));
+        }
+    }
+
+    [Test]
     public async Task HandoffRun_ReportsSourceTargetAndReason()
     {
         AgentRuntime triage = await CreateRuntimeAsync(CreateChatAgent("Triage"));

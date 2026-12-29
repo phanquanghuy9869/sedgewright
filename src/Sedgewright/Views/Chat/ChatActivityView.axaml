@@ -63,7 +63,7 @@
                     </StackPanel>
                     <Button Grid.Column="1"
                             Classes="activity-details"
-                            Content="Show"
+                            Content="Show details"
                             IsVisible="{Binding HasDetails}"
                             Click="OnShowDetailsClick"
                             ToolTip.Tip="Open full activity details">

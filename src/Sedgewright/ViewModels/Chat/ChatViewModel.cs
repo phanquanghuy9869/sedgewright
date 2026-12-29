@@ -39,6 +39,7 @@ public sealed class ChatViewModel : ViewModelBase
     private readonly Dictionary<(string Source, string? ExecutorId, string? ResponseId, string? MessageId), MessageModel> _streamingMessagesByIdentity = [];
     private readonly Dictionary<(string Source, string? ExecutorId, string? ResponseId, string? MessageId), MessageModel> _streamingReasoningMessagesByIdentity = [];
     private CancellationTokenSource? _activeCancellationTokenSource;
+    private LiveChatTurn? _liveTurn;
     private TaskCompletionSource<bool>? _pendingApprovalTaskSource;
     private ToolApprovalRequestModel? _pendingApprovalRequest;
     private string _inputText = string.Empty;
@@ -407,6 +408,12 @@ public sealed class ChatViewModel : ViewModelBase
 
     private void ResetTranscript()
     {
+        if (_liveTurn is not null)
+        {
+            _liveTurn = null;
+            StatusText = HasSelectedChatTarget ? "Ready to chat." : "Select an agent or orchestration to begin.";
+        }
+
         ClearStreamingMessages();
         ClearWorkflowActivities();
         TimelineItems.Clear();
@@ -606,6 +613,8 @@ public sealed class ChatViewModel : ViewModelBase
         CancellationTokenSource cancellationTokenSource = new();
         _activeCancellationTokenSource = cancellationTokenSource;
         ChatTargetDisplayInfo displayInfo = ChatTargetDisplayInfo.From(selectedTarget);
+        string runningStatus = $"Running {displayInfo.Label}...";
+        LiveChatTurn liveTurn = new(runningStatus);
         long startedAt = Stopwatch.GetTimestamp();
         string outcome = "success";
         bool agentRunFailedEventReceived = false;
@@ -616,6 +625,7 @@ public sealed class ChatViewModel : ViewModelBase
         {
             await RunOnUiThreadAsync(() =>
             {
+                _liveTurn = liveTurn;
                 if (!isAgentChat)
                 {
                     MessageModel userMessage = new(true, prompt, DateTime.UtcNow);
@@ -627,7 +637,7 @@ public sealed class ChatViewModel : ViewModelBase
                         IntermediateUpdateKind.RunStarted));
                 }
 
-                StatusText = $"Running {displayInfo.Label}...";
+                StatusText = runningStatus;
             });
 
             UnitResult<IApplicationError> result;
@@ -647,7 +657,7 @@ public sealed class ChatViewModel : ViewModelBase
                             agentRunCanceledEventReceived = true;
                         }
 
-                        await ApplyAgentEventAsync(runEvent);
+                        await ApplyAgentEventAsync(runEvent, liveTurn);
                     },
                     onApprovalRequired: request => HandleApprovalRequiredAsync(request),
                     cancellationToken: cancellationTokenSource.Token);
@@ -657,8 +667,8 @@ public sealed class ChatViewModel : ViewModelBase
                 result = await _workflowChatService.SendAsync(
                     orchestration,
                     prompt,
-                    onIntermediateUpdate: update => ApplyIntermediateUpdate(update),
-                    onFinalOutput: messages => ApplyFinalOutput(messages, prompt),
+                    onIntermediateUpdate: update => ApplyIntermediateUpdate(update, liveTurn),
+                    onFinalOutput: messages => ApplyFinalOutput(messages, prompt, liveTurn),
                     onApprovalRequired: request => HandleApprovalRequiredAsync(request),
                     cancellationToken: cancellationTokenSource.Token);
             }
@@ -681,7 +691,7 @@ public sealed class ChatViewModel : ViewModelBase
                     ? failureText
                     : "The chat turn failed.";
 
-                await RunOnUiThreadAsync(() =>
+                await RunForLiveTurnAsync(liveTurn, () =>
                 {
                     ClearStreamingMessages();
                     StatusText = displayedFailureText;
@@ -699,7 +709,7 @@ public sealed class ChatViewModel : ViewModelBase
                 return;
             }
 
-            await RunOnUiThreadAsync(() =>
+            await RunForLiveTurnAsync(liveTurn, () =>
             {
                 ClearStreamingMessages();
                 StatusText = $"Completed {displayInfo.Label}.";
@@ -718,7 +728,7 @@ public sealed class ChatViewModel : ViewModelBase
         {
             outcome = "cancelled";
             _logger.LogInformation("Chat turn was canceled.");
-            await RunOnUiThreadAsync(() =>
+            await RunForLiveTurnAsync(liveTurn, () =>
             {
                 ClearStreamingMessages();
                 StatusText = "The chat turn was canceled.";
@@ -738,7 +748,7 @@ public sealed class ChatViewModel : ViewModelBase
             activity?.SetStatus(ActivityStatusCode.Error);
             _logger.LogError("Chat turn failed with exception type {ExceptionType}.", exception.GetType().Name);
             const string failureSummary = "The chat turn failed.";
-            await RunOnUiThreadAsync(() =>
+            await RunForLiveTurnAsync(liveTurn, () =>
             {
                 ClearStreamingMessages();
                 StatusText = failureSummary;
@@ -760,9 +770,16 @@ public sealed class ChatViewModel : ViewModelBase
 
             cancellationTokenSource.Dispose();
             activity?.SetTag("sedgewright.chat.outcome", outcome);
-            SedgewrightTelemetry.RecordChatTurn(outcome, Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds);
+            TimeSpan elapsed = Stopwatch.GetElapsedTime(startedAt);
+            SedgewrightTelemetry.RecordChatTurn(outcome, elapsed.TotalMilliseconds);
             await RunOnUiThreadAsync(() =>
             {
+                if (ReferenceEquals(_liveTurn, liveTurn))
+                {
+                    CompleteLiveTurn(liveTurn, displayInfo.Label, outcome, elapsed);
+                    _liveTurn = null;
+                }
+
                 ClearWorkflowActivities();
                 IsBusy = false;
             });
@@ -777,9 +794,20 @@ public sealed class ChatViewModel : ViewModelBase
             return;
         }
 
-        cancellationTokenSource.Cancel();
-        ResolvePendingApproval(false, false);
-        await RunOnUiThreadAsync(() => StatusText = "Canceling the current chat turn...");
+        await RunOnUiThreadAsync(() =>
+        {
+            if (ReferenceEquals(_activeCancellationTokenSource, cancellationTokenSource))
+            {
+                StatusText = "Canceling the current chat turn...";
+                if (_liveTurn is not null)
+                {
+                    _liveTurn.IsProgressBlocked = true;
+                }
+
+                cancellationTokenSource.Cancel();
+                ResolvePendingApproval(false, false);
+            }
+        });
     }
 
     private async Task<bool> HandleApprovalRequiredAsync(ToolApprovalRequestModel request)
@@ -859,7 +887,7 @@ public sealed class ChatViewModel : ViewModelBase
         approvalTaskSource.TrySetResult(isApproved);
     }
 
-    private async Task ApplyAgentEventAsync(AgentChatEvent runEvent)
+    private async Task ApplyAgentEventAsync(AgentChatEvent runEvent, LiveChatTurn liveTurn)
     {
         if (_agentSessionCoordinator.ActiveAgentRuntime.HasValue
             && _agentSessionCoordinator.ActiveAgentRuntime.Value.AgentRecordId != runEvent.AgentSessionId)
@@ -870,10 +898,10 @@ public sealed class ChatViewModel : ViewModelBase
         switch (runEvent)
         {
             case AgentChatActivityEvent activityEvent:
-                await ApplyIntermediateUpdate(activityEvent.Activity);
+                await ApplyIntermediateUpdate(activityEvent.Activity, liveTurn);
                 break;
             case AgentChatMessageEvent { IsUser: true } userMessage:
-                await RunOnUiThreadAsync(() =>
+                await RunForLiveTurnAsync(liveTurn, () =>
                     TimelineItems.Add(ChatTimelineItem.ForMessage(new MessageModel(
                         true,
                         userMessage.Content,
@@ -889,15 +917,21 @@ public sealed class ChatViewModel : ViewModelBase
                     IsError = assistantMessage.IsError,
                     ErrorDetails = assistantMessage.ErrorDetails,
                 };
-                await ApplyFinalOutput([message], string.Empty);
+                await ApplyFinalOutput([message], string.Empty, liveTurn);
                 break;
         }
     }
 
-    private async Task ApplyIntermediateUpdate(IntermediateUpdate update)
+    private async Task ApplyIntermediateUpdate(IntermediateUpdate update, LiveChatTurn liveTurn)
     {
-        await RunOnUiThreadAsync(() =>
+        await RunForLiveTurnAsync(liveTurn, () =>
         {
+            if (update.Kind == IntermediateUpdateKind.Usage)
+            {
+                liveTurn.RecordUsage(update);
+                return;
+            }
+
             if (update.Kind == IntermediateUpdateKind.Reasoning)
             {
                 string reasoningSource = NormalizeSource(update.Source);
@@ -921,9 +955,40 @@ public sealed class ChatViewModel : ViewModelBase
                 return;
             }
 
-            if (update.IsError)
+            bool isTool = update.Kind is IntermediateUpdateKind.ToolCall or IntermediateUpdateKind.ToolResult;
+            if (update.IsError && !HasApprovalRequest && _activeCancellationTokenSource?.IsCancellationRequested != true)
             {
-                StatusText = update.Update;
+                StatusText = isTool ? "Tool call failed." : update.Update;
+                liveTurn.IsProgressBlocked = true;
+            }
+
+            if (update.Kind is IntermediateUpdateKind.RunCompleted or IntermediateUpdateKind.RunFailed or IntermediateUpdateKind.RunCanceled)
+            {
+                liveTurn.IsProgressBlocked = true;
+            }
+
+            if (isTool)
+            {
+                if (liveTurn.UpdateTool(update) is { } tool)
+                {
+                    if (tool.Previous is null)
+                    {
+                        AddTimelineActivity(tool.Current);
+                    }
+                    else
+                    {
+                        ReplaceTimelineActivity(tool.Previous, tool.Current);
+                    }
+
+                    ShowLiveStatus(liveTurn);
+                }
+
+                return;
+            }
+
+            if (liveTurn.ObserveProgress(update))
+            {
+                ShowLiveStatus(liveTurn);
             }
 
             if (update.Kind == IntermediateUpdateKind.ResponseCompleted)
@@ -980,35 +1045,124 @@ public sealed class ChatViewModel : ViewModelBase
             return;
         }
 
-        if (!IsPlanActivity(update.Kind)
-            && WorkflowActivities.Count(activity => !IsPlanActivity(activity.Kind)) >= MaxRetainedWorkflowActivitiesPerTurn)
+        WorkflowActivities.Add(update);
+        TimelineItems.Add(ChatTimelineItem.ForActivity(update));
+        TrimTimelineActivities();
+        OnPropertyChanged(nameof(HasWorkflowActivities));
+    }
+
+    private void ShowLiveStatus(LiveChatTurn liveTurn)
+    {
+        if (!liveTurn.IsProgressBlocked && !HasApprovalRequest)
         {
-            for (int activityIndex = 0; activityIndex < WorkflowActivities.Count; activityIndex++)
+            StatusText = liveTurn.Status;
+        }
+    }
+
+    private void CompleteLiveTurn(LiveChatTurn liveTurn, string label, string outcome, TimeSpan elapsed)
+    {
+        IntermediateUpdateKind kind = outcome switch
+        {
+            "success" => IntermediateUpdateKind.RunCompleted,
+            "cancelled" => IntermediateUpdateKind.RunCanceled,
+            _ => IntermediateUpdateKind.RunFailed,
+        };
+        foreach ((IntermediateUpdate previous, IntermediateUpdate current) in
+                 liveTurn.FinishPendingTools(kind == IntermediateUpdateKind.RunCompleted))
+        {
+            ReplaceTimelineActivity(previous, current);
+        }
+
+        string summary = liveTurn.FormatSummary(elapsed);
+        // Enrich the terminal row already shown by the stream instead of appending a second one.
+        IntermediateUpdate? terminalActivity = WorkflowActivities.LastOrDefault(activity => activity.Kind == kind);
+        if (terminalActivity is not null)
+        {
+            ReplaceTimelineActivity(terminalActivity, terminalActivity with { PayloadPreview = summary });
+        }
+        else
+        {
+            string terminalStatus = kind switch
             {
-                IntermediateUpdate oldestActivity = WorkflowActivities[activityIndex];
-                if (IsPlanActivity(oldestActivity.Kind))
-                {
-                    continue;
-                }
+                IntermediateUpdateKind.RunCompleted => "Turn completed.",
+                IntermediateUpdateKind.RunCanceled => "Turn canceled.",
+                _ => "The chat turn failed.",
+            };
+            AddTimelineActivity(new IntermediateUpdate(label, terminalStatus, kind == IntermediateUpdateKind.RunFailed,
+                kind, PayloadPreview: summary));
+        }
+    }
 
-                WorkflowActivities.RemoveAt(activityIndex);
-                for (int timelineIndex = 0; timelineIndex < TimelineItems.Count; timelineIndex++)
-                {
-                    if (ReferenceEquals(TimelineItems[timelineIndex].Activity, oldestActivity))
-                    {
-                        TimelineItems.RemoveAt(timelineIndex);
-                        break;
-                    }
-                }
+    // Update both collections by instance so identical-looking events keep their own positions.
+    private void ReplaceTimelineActivity(IntermediateUpdate previous, IntermediateUpdate current)
+    {
+        int activityIndex = FindWorkflowActivity(previous);
+        if (activityIndex < 0)
+        {
+            return;
+        }
 
-                break;
+        WorkflowActivities[activityIndex] = current;
+        int timelineIndex = FindTimelineActivity(previous);
+        if (timelineIndex >= 0)
+        {
+            TimelineItems[timelineIndex] = ChatTimelineItem.ForActivity(current);
+        }
+
+        TrimTimelineActivities();
+    }
+
+    private void TrimTimelineActivities()
+    {
+        int excess = WorkflowActivities.Count(IsCappedActivity) - MaxRetainedWorkflowActivitiesPerTurn;
+        for (int index = 0; excess > 0 && index < WorkflowActivities.Count;)
+        {
+            IntermediateUpdate activity = WorkflowActivities[index];
+            if (!IsCappedActivity(activity))
+            {
+                index++;
+                continue;
+            }
+
+            WorkflowActivities.RemoveAt(index);
+            int timelineIndex = FindTimelineActivity(activity);
+            if (timelineIndex >= 0)
+            {
+                TimelineItems.RemoveAt(timelineIndex);
+            }
+
+            excess--;
+        }
+    }
+
+    private int FindWorkflowActivity(IntermediateUpdate activity)
+    {
+        for (int index = 0; index < WorkflowActivities.Count; index++)
+        {
+            if (ReferenceEquals(WorkflowActivities[index], activity))
+            {
+                return index;
             }
         }
 
-        WorkflowActivities.Add(update);
-        TimelineItems.Add(ChatTimelineItem.ForActivity(update));
-        OnPropertyChanged(nameof(HasWorkflowActivities));
+        return -1;
     }
+
+    private int FindTimelineActivity(IntermediateUpdate activity)
+    {
+        for (int index = TimelineItems.Count - 1; index >= 0; index--)
+        {
+            if (ReferenceEquals(TimelineItems[index].Activity, activity))
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
+    private static bool IsCappedActivity(IntermediateUpdate activity)
+        => !IsPlanActivity(activity.Kind) && !LiveChatTurn.IsPendingTool(activity);
 
     private static bool IsPlanActivity(IntermediateUpdateKind kind)
         => kind is IntermediateUpdateKind.Plan or IntermediateUpdateKind.Replan;
@@ -1061,9 +1215,9 @@ public sealed class ChatViewModel : ViewModelBase
             ErrorDetails = details,
         };
 
-    private async Task ApplyFinalOutput(List<MessageModel> finalOutput, string prompt)
+    private async Task ApplyFinalOutput(List<MessageModel> finalOutput, string prompt, LiveChatTurn liveTurn)
     {
-        await RunOnUiThreadAsync(() =>
+        await RunForLiveTurnAsync(liveTurn, () =>
         {
             List<MessageModel> messagesToAppend = [.. finalOutput];
 
@@ -1095,6 +1249,16 @@ public sealed class ChatViewModel : ViewModelBase
             ClearStreamingMessages();
         });
     }
+
+    // Check on the UI thread: the selected target can change while a callback is queued.
+    private Task RunForLiveTurnAsync(LiveChatTurn liveTurn, Action action)
+        => RunOnUiThreadAsync(() =>
+        {
+            if (ReferenceEquals(_liveTurn, liveTurn))
+            {
+                action();
+            }
+        });
 
     private static async Task RunOnUiThreadAsync(Action action)
     {

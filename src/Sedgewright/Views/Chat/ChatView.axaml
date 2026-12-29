@@ -135,7 +135,7 @@
                 CornerRadius="12"
                 Padding="12,10">
           <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto"
-                RowDefinitions="Auto,Auto"
+                RowDefinitions="Auto,Auto,Auto"
                 RowSpacing="4"
                 ColumnSpacing="8">
             <TextBox Grid.ColumnSpan="5"
@@ -147,11 +147,13 @@
                      VerticalContentAlignment="Top"
                      Classes="chat-input" />
 
-            <TextBlock Grid.Row="1"
-                       Grid.Column="0"
+            <TextBlock Grid.Row="2"
+                       Grid.ColumnSpan="5"
                        VerticalAlignment="Center"
-                       HorizontalAlignment="Left"
                        Text="{Binding StatusText}"
+                       TextWrapping="NoWrap"
+                       TextTrimming="CharacterEllipsis"
+                       ToolTip.Tip="{Binding StatusText}"
                        Classes="small"
                        Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}" />
 

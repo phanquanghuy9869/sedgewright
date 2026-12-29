@@ -87,6 +87,10 @@ public sealed class AgentChatServiceTranscriptTests
         Assert.That(result.IsSuccess, Is.True);
         Assert.That(historyResult.IsSuccess, Is.True);
         Assert.That(streamedEvents.Select(runEvent => runEvent.SequenceNumber), Is.Ordered);
+        IntermediateUpdate liveTool = streamedEvents.OfType<AgentChatActivityEvent>()
+            .Single(activity => activity.Activity.Kind == IntermediateUpdateKind.ToolCall).Activity;
+        IntermediateUpdate storedTool = historyResult.Value.OfType<AgentChatActivityEvent>()
+            .Single(activity => activity.Activity.Kind == IntermediateUpdateKind.ToolCall).Activity;
 
         List<AgentChatEvent> history = historyResult.Value;
         using (Assert.EnterMultipleScope())
@@ -102,6 +106,9 @@ public sealed class AgentChatServiceTranscriptTests
                 ]));
             Assert.That(history.OfType<AgentChatActivityEvent>().Any(
                 activity => activity.Activity.Kind == IntermediateUpdateKind.Reasoning), Is.False);
+            Assert.That(liveTool.ToolName, Is.EqualTo("search"));
+            Assert.That(storedTool.ToolName, Is.Null);
+            Assert.That(storedTool.Details, Is.EqualTo(liveTool.Details));
         }
     }
 
@@ -130,7 +137,10 @@ public sealed class AgentChatServiceTranscriptTests
                     runId,
                     0,
                     DateTime.UtcNow,
-                    new IntermediateUpdate("Writer", "Tool used.", false, IntermediateUpdateKind.ToolCall)));
+                    new IntermediateUpdate("Writer", "Tool used.", false, IntermediateUpdateKind.ToolCall, Details: "Stored details")
+                    {
+                        ToolName = "search",
+                    }));
                 await onEvent(new AgentChatActivityEvent(
                     agentSessionId,
                     runId,

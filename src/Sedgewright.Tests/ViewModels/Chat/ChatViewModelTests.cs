@@ -4,9 +4,11 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CSharpFunctionalExtensions;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using Sedgewright.Apps.Abstractions;
 using Sedgewright.Entities;
+using Sedgewright.Infras.MAF.Extensions;
 using Sedgewright.Models;
 using Sedgewright.ViewModels.Chat;
 
@@ -223,6 +225,180 @@ public sealed class ChatViewModelTests
     }
 
     [Test]
+    public void SendCommand_DoesNotShowAnOldTurnAfterSwitchingTargets()
+    {
+        ChatViewModel? viewModel = null;
+        FakeChatService chatService = new(
+            () => Task.FromResult(UnitResult.Success<IApplicationError>()),
+            async (onIntermediateUpdate, onFinalOutput) =>
+            {
+                Func<IntermediateUpdate, Task> update = onIntermediateUpdate ?? throw new InvalidOperationException("Intermediate callback was not provided.");
+                await update(new IntermediateUpdate("Writer", "Old tool", false, IntermediateUpdateKind.ToolCall, CallId: "old")
+                {
+                    ToolName = "Search",
+                });
+                viewModel!.SelectedChatTarget = new ConcurrentOrchestration { Id = 1, Name = "Parallel workers" };
+                await update(new IntermediateUpdate("Writer", "Late result", false, IntermediateUpdateKind.ToolResult, CallId: "old"));
+                Func<List<MessageModel>, Task> complete = onFinalOutput ?? throw new InvalidOperationException("Final-output callback was not provided.");
+                await complete([new MessageModel(false, "Old answer", DateTime.UtcNow, "Writer")]);
+            });
+        viewModel = CreateViewModel(chatService);
+
+        viewModel.SendCommand.Execute(null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(viewModel.TimelineItems, Has.Count.EqualTo(1));
+            Assert.That(viewModel.TimelineItems[0].Message?.Content, Is.EqualTo("What are you looking for?"));
+            Assert.That(viewModel.StatusText, Is.EqualTo("Ready to chat."));
+        }
+    }
+
+    [Test]
+    public void SendCommand_CancelsPendingLiveToolsAndKeepsCancellationStatus()
+    {
+        ChatViewModel? viewModel = null;
+        string? statusAfterProgress = null;
+        FakeChatService chatService = new(
+            () => Task.FromException<UnitResult<IApplicationError>>(new OperationCanceledException()),
+            async (onIntermediateUpdate, _) =>
+            {
+                Func<IntermediateUpdate, Task> update = onIntermediateUpdate ?? throw new InvalidOperationException("Intermediate callback was not provided.");
+                await update(new IntermediateUpdate("Writer", "Raw tool request", false, IntermediateUpdateKind.ToolCall,
+                    CallId: "pending", Details: "Arguments: search terms")
+                {
+                    ToolName = "Search",
+                });
+                viewModel!.CancelCommand.Execute(null);
+                await update(new IntermediateUpdate("Writer", "Another step", false, IntermediateUpdateKind.Progress));
+                statusAfterProgress = viewModel.StatusText;
+            });
+        viewModel = CreateViewModel(chatService);
+
+        viewModel.SendCommand.Execute(null);
+
+        IntermediateUpdate canceled = viewModel.TimelineItems.Single(item => item.Activity?.Kind == IntermediateUpdateKind.RunCanceled).Activity!;
+        IntermediateUpdate interrupted = viewModel.TimelineItems.Single(item => item.Activity?.Kind == IntermediateUpdateKind.ToolCall).Activity!;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(statusAfterProgress, Is.EqualTo("Canceling the current chat turn..."));
+            Assert.That(viewModel.StatusText, Is.EqualTo("The chat turn was canceled."));
+            Assert.That(canceled.PayloadPreview, Does.Contain("1 tool observed"));
+            Assert.That(interrupted.ActivitySummary, Is.EqualTo("Search: interrupted"));
+            Assert.That(interrupted.Details, Does.Contain("Arguments: search terms"));
+        }
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void SendCommand_GroupsToolDetailsAndSummarizesReportedUsage(bool isAgentChat)
+    {
+        const string command = "echo tool-details";
+        string output = $"{new string('x', 8192)} end of output";
+        IntermediateUpdate request = new FunctionCallContent("shared", "shell", new Dictionary<string, object?> { ["command"] = command })
+            .ToActivityUpdate("Worker", "writer", responseId: "request")!;
+        IntermediateUpdate success = new FunctionResultContent("shared", output)
+            .ToActivityUpdate("Worker", "writer", responseId: "result")!;
+        FakeChatService chatService = new(
+            () => Task.FromResult(UnitResult.Success<IApplicationError>()),
+            async (onIntermediateUpdate, _) =>
+            {
+                Func<IntermediateUpdate, Task> update = onIntermediateUpdate ?? throw new InvalidOperationException("Intermediate callback was not provided.");
+                await update(request);
+                await update(new IntermediateUpdate("Worker", "Build was requested.", false, IntermediateUpdateKind.ToolCall, "editor",
+                    CallId: "shared") { ToolName = "Build" });
+                await update(success);
+                await update(success);
+                await update(success with { ExecutorId = "editor", IsError = true, Details = "Error: Build failed" });
+                await update(success with { CallId = "late", Details = "Result: Found matches" });
+                IntermediateUpdate lateRequest = request with { CallId = "late", ToolName = "Search", Details = "Arguments: search terms" };
+                await update(lateRequest);
+                await update(lateRequest);
+                await update(success with { CallId = null, Details = "Result: No matching request" });
+                await update(new UsageContent(new UsageDetails { InputTokenCount = 15, OutputTokenCount = 5 })
+                    .ToActivityUpdate("Worker", "writer", responseId: "result")!);
+                await update(new UsageContent(new UsageDetails { InputTokenCount = 20, OutputTokenCount = 10 })
+                    .ToActivityUpdate("Worker", "writer", responseId: "result")!);
+                await update(new UsageContent(new UsageDetails { InputTokenCount = 7, OutputTokenCount = 4, TotalTokenCount = 12 })
+                    .ToActivityUpdate("Worker", "editor", responseId: "result")!);
+            });
+        ChatViewModel viewModel = CreateViewModel(chatService);
+        if (!isAgentChat)
+        {
+            viewModel.SelectedChatTarget = new ConcurrentOrchestration { Id = 1, Name = "Parallel workers" };
+        }
+
+        viewModel.SendCommand.Execute(null);
+
+        IntermediateUpdate[] tools = [.. viewModel.TimelineItems.Select(item => item.Activity)
+            .OfType<IntermediateUpdate>().Where(activity => activity.Kind == IntermediateUpdateKind.ToolResult)];
+        IntermediateUpdate summary = viewModel.TimelineItems.Single(item => item.Activity?.Kind == IntermediateUpdateKind.RunCompleted).Activity!;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(tools.Select(tool => tool.Update), Is.EqualTo(["shell", "Build", "Search", "Tool | completed (no call ID)"]));
+            Assert.That(tools.Select(tool => tool.IsError), Is.EqualTo([false, true, false, false]));
+            Assert.That(tools[0].PayloadPreview, Does.EndWith(" s"));
+            Assert.That(tools[0].HasDetails, Is.True);
+            Assert.That(tools[0].Details, Is.EqualTo($"Tool: shell{Environment.NewLine}{Environment.NewLine}{request.Details}{Environment.NewLine}{Environment.NewLine}{success.Details}"));
+            Assert.That(tools[0].Details, Does.Contain(command).And.Contain(output));
+            Assert.That(tools[0].ActivitySummary, Does.Not.Contain(command).And.Not.Contain(output));
+            Assert.That(tools[1].Details, Is.EqualTo("Tool: Build" + Environment.NewLine + Environment.NewLine + "Error: Build failed"));
+            Assert.That(tools[2].PayloadPreview, Is.Null);
+            Assert.That(tools[2].Details, Is.EqualTo($"Tool: Search{Environment.NewLine}{Environment.NewLine}Arguments: search terms{Environment.NewLine}{Environment.NewLine}Result: Found matches"));
+            Assert.That(tools[3].Details, Is.EqualTo("Result: No matching request"));
+            Assert.That(summary.PayloadPreview, Does.Contain("3 tools observed").And.EndWith("42 tokens reported (27 input, 14 output)"));
+        }
+    }
+
+    [TestCase(true, "37 tokens reported (27 input, ? output)")]
+    [TestCase(false, "Tokens reported: 27 input, ? output")]
+    public void SendCommand_DoesNotPresentAnIncompleteTokenSplitAsATurnTotal(bool hasTotal, string expectedUsage)
+    {
+        FakeChatService chatService = new(
+            () => Task.FromResult(UnitResult.Success<IApplicationError>()),
+            async (onIntermediateUpdate, _) =>
+            {
+                Func<IntermediateUpdate, Task> update = onIntermediateUpdate ?? throw new InvalidOperationException("Intermediate callback was not provided.");
+                await update(new UsageContent(new UsageDetails { InputTokenCount = 20, OutputTokenCount = 10 })
+                    .ToActivityUpdate("Worker", "writer", responseId: "first")!);
+                await update(new UsageContent(new UsageDetails { InputTokenCount = 7, TotalTokenCount = hasTotal ? 7 : null })
+                    .ToActivityUpdate("Worker", "writer", responseId: "second")!);
+            });
+        ChatViewModel viewModel = CreateViewModel(chatService);
+
+        viewModel.SendCommand.Execute(null);
+
+        IntermediateUpdate summary = viewModel.TimelineItems.Single(item => item.Activity?.Kind == IntermediateUpdateKind.RunCompleted).Activity!;
+        Assert.That(summary.PayloadPreview, Does.EndWith(expectedUsage));
+    }
+
+    [Test]
+    public void SendCommand_TracksOverlappingExecutorsAndReplacesTheStatusLine()
+    {
+        ChatViewModel? viewModel = null;
+        List<string> observedStatus = [];
+        FakeChatService chatService = new(
+            () => Task.FromResult(UnitResult.Success<IApplicationError>()),
+            async (onIntermediateUpdate, _) =>
+            {
+                Func<IntermediateUpdate, Task> update = onIntermediateUpdate ?? throw new InvalidOperationException("Intermediate callback was not provided.");
+                await update(new IntermediateUpdate("Writer", "Started", false, IntermediateUpdateKind.ExecutorStarted, "writer"));
+                await update(new IntermediateUpdate("Editor", "Started", false, IntermediateUpdateKind.ExecutorStarted, "editor"));
+                observedStatus.Add(viewModel!.StatusText);
+                await update(new IntermediateUpdate("Editor", "Finished", false, IntermediateUpdateKind.ExecutorCompleted, "editor"));
+                observedStatus.Add(viewModel.StatusText);
+                await update(new IntermediateUpdate("Planner", "Untrusted intent text", false, IntermediateUpdateKind.Progress));
+                observedStatus.Add(viewModel.StatusText);
+            });
+        viewModel = CreateViewModel(chatService);
+        viewModel.SelectedChatTarget = new ConcurrentOrchestration { Id = 1, Name = "Parallel workers" };
+
+        viewModel.SendCommand.Execute(null);
+
+        Assert.That(observedStatus, Is.EqualTo(["Editor is working...", "Writer is working...", "Planning next steps..."]));
+    }
+
+    [Test]
     public void SendCommand_RetainsPlansHidesApprovalsAndCapsOtherActivities()
     {
         FakeChatService chatService = new(
@@ -233,7 +409,10 @@ public sealed class ChatViewModelTests
                 await update(new IntermediateUpdate("Planner", "Initial plan", false, IntermediateUpdateKind.Plan));
                 for (int index = 1; index <= 52; index++)
                 {
-                    await update(new IntermediateUpdate("Worker", $"Tool activity {index}.", false, IntermediateUpdateKind.ToolCall));
+                    await update(new IntermediateUpdate("Worker", "Tool result", false, IntermediateUpdateKind.ToolResult, CallId: $"call-{index}")
+                    {
+                        ToolName = $"Tool activity {index}.",
+                    });
                 }
 
                 await update(new IntermediateUpdate("Workflow", "Approval requested.", false, IntermediateUpdateKind.ApprovalRequested));
@@ -264,6 +443,8 @@ public sealed class ChatViewModelTests
                 "Turn completed.",
             ]));
             Assert.That(retainedActivities.Count(activity => activity.Kind is not IntermediateUpdateKind.Plan and not IntermediateUpdateKind.Replan), Is.EqualTo(50));
+            Assert.That(retainedActivities.Single(activity => activity.Kind == IntermediateUpdateKind.RunCompleted).PayloadPreview,
+                Does.Contain("52 tools observed"));
             Assert.That(retainedActivities.Any(activity => activity.Kind is IntermediateUpdateKind.ApprovalRequested or IntermediateUpdateKind.ApprovalDecided or IntermediateUpdateKind.ApprovalAutoApproved or IntermediateUpdateKind.PlanAutoApproved), Is.False);
             Assert.That(viewModel.TimelineItems.IndexOf(revisedPlan), Is.LessThan(viewModel.TimelineItems.IndexOf(finalAnswer)));
             Assert.That(viewModel.TimelineItems.Last(item => item.Message is not null).Message?.Content, Is.EqualTo("Final answer."));
@@ -284,7 +465,16 @@ public sealed class ChatViewModelTests
                 await update(new IntermediateUpdate("Planner", $"Turn {currentTurn} plan", false, IntermediateUpdateKind.Plan));
                 for (int index = 1; index <= 51; index++)
                 {
-                    await update(new IntermediateUpdate("Worker", $"Turn {currentTurn} event {index}", false, IntermediateUpdateKind.ToolCall));
+                    await update(new IntermediateUpdate("Worker", "Tool result", false, IntermediateUpdateKind.ToolResult, CallId: $"call-{index}")
+                    {
+                        ToolName = $"Turn {currentTurn} event {index}",
+                    });
+                }
+
+                await update(new IntermediateUpdate("Worker", "Usage", false, IntermediateUpdateKind.Usage) { ReportedTokenCount = 30 });
+                if (currentTurn == 2)
+                {
+                    await update(new IntermediateUpdate("Worker", "Usage", false, IntermediateUpdateKind.Usage) { ReportedTokenCount = 50 });
                 }
 
                 Func<List<MessageModel>, Task> complete = onFinalOutput ?? throw new InvalidOperationException("Final-output callback was not provided.");
@@ -316,6 +506,15 @@ public sealed class ChatViewModelTests
 
             Assert.That(viewModel.TimelineItems.Any(item => item.Message?.Content == "Turn 1 answer"), Is.True);
             Assert.That(viewModel.TimelineItems.Last(item => item.Message is not null).Message?.Content, Is.EqualTo("Turn 2 answer"));
+            string?[] summaries = [.. viewModel.TimelineItems.Where(item => item.Activity?.Kind == IntermediateUpdateKind.RunCompleted)
+                .Select(item => item.Activity!.PayloadPreview)];
+            Assert.That(summaries, Has.Length.EqualTo(2));
+            if (summaries.Length == 2)
+            {
+                Assert.That(summaries[0], Does.Contain("51 tools observed").And.Contain("30 tokens reported"));
+                Assert.That(summaries[1], Does.Contain("51 tools observed").And.Not.Contain("tokens"));
+            }
+
             Assert.That(viewModel.WorkflowActivities, Is.Empty);
         }
     }
@@ -339,6 +538,8 @@ public sealed class ChatViewModelTests
             Assert.That(message.ErrorDetails, Does.Contain(nameof(InvalidOperationException)));
             Assert.That(message.IsExpanded, Is.False);
             Assert.That(viewModel.StatusText, Is.EqualTo(FailureSummary));
+            Assert.That(viewModel.TimelineItems.Single(item => item.Activity?.Kind == IntermediateUpdateKind.RunFailed).Activity!.PayloadPreview,
+                Does.EndWith(" s"));
         }
     }
 

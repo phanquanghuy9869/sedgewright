@@ -18,13 +18,21 @@ namespace Sedgewright.Tests.Infras.Services;
 public sealed class AgentChatExecutionStrategyTests
 {
     [Test]
-    public async Task Execute_StreamsTypedEventsAndPublishesCompletedMessage()
+    public async Task Execute_StreamsTypedEventsWithoutADuplicateCopilotCompletionActivity()
     {
+        GitHub.Copilot.SessionEvent? copilotMessage = GitHub.Copilot.SessionEvent.FromJson(
+            """{"type":"assistant.message","id":"6f1c1f0e-0000-4000-8000-000000000001","timestamp":"2026-01-01T00:00:00Z","parentId":null,"data":{"messageId":"m-1","content":"Hello world"}}""");
+        Assert.That(copilotMessage, Is.TypeOf<GitHub.Copilot.AssistantMessageEvent>());
+
         ScriptedAgent agent = new(
         [
             [
                 new AgentResponseUpdate(ChatRole.Assistant, "Hello "),
-                new AgentResponseUpdate(ChatRole.Assistant, "world") { FinishReason = ChatFinishReason.Stop },
+                new AgentResponseUpdate(ChatRole.Assistant,
+                    [new TextContent("world"), new AIContent { RawRepresentation = copilotMessage }])
+                {
+                    FinishReason = ChatFinishReason.Stop,
+                },
             ],
         ]);
         List<ChatMessage> messages = [new(ChatRole.User, "Say hello")];
@@ -120,6 +128,7 @@ public sealed class AgentChatExecutionStrategyTests
             Assert.That(reasoningUpdate.Update, Is.EqualTo("private provider reasoning"));
             Assert.That(reasoningUpdate.ResponseId, Is.EqualTo("response-42"));
             Assert.That(toolUpdate.CallId, Is.EqualTo("call-42"));
+            Assert.That(toolUpdate.ToolName, Is.EqualTo("search_files"));
             Assert.That(toolUpdate.Update, Does.Contain("search_files"));
             Assert.That(toolUpdate.Details, Does.Contain("\"query\": \"private tool argument\""));
             Assert.That(toolResultUpdate.CallId, Is.EqualTo("call-42"));

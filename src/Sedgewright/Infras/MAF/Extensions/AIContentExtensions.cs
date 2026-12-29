@@ -97,7 +97,10 @@ public static class AIContentExtensions
             messageId,
             CallId: functionCall.CallId,
             Details: details,
-            PayloadPreview: $"Arguments: {SerializePayloadPreview(arguments)}");
+            PayloadPreview: $"Arguments: {SerializePayloadPreview(arguments)}")
+        {
+            ToolName = toolName,
+        };
     }
 
     private static IntermediateUpdate CreateToolResultUpdate(
@@ -108,7 +111,8 @@ public static class AIContentExtensions
         string? messageId)
     {
         string? errorDetails = functionResult.Exception?.Message;
-        string details = $"Result:{Environment.NewLine}{SerializePayload(functionResult.Result)}";
+        string resultText = GetTextPayload(functionResult.Result) ?? SerializePayload(functionResult.Result);
+        string details = $"Result:{Environment.NewLine}{resultText}";
         if (!string.IsNullOrWhiteSpace(functionResult.CallId))
         {
             details = $"Call ID: {functionResult.CallId}{Environment.NewLine}{details}";
@@ -154,11 +158,16 @@ public static class AIContentExtensions
         }
     }
 
+    private static string? GetTextPayload(object? payload) => payload switch
+    {
+        string text => text,
+        JsonElement { ValueKind: JsonValueKind.String } element => element.GetString(),
+        _ => null,
+    };
+
     private static string SerializePayloadPreview(object? payload)
     {
-        string serializedPayload = payload is string text
-            ? text
-            : SerializePayload(payload, null);
+        string serializedPayload = GetTextPayload(payload) ?? SerializePayload(payload, null);
         return string.Join(" ", serializedPayload.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
     }
 
@@ -196,6 +205,20 @@ public static class AIContentExtensions
     {
         UsageDetails details = usage.Details;
         string summary = $"Tokens reported: input {details.InputTokenCount?.ToString() ?? "?"}, output {details.OutputTokenCount?.ToString() ?? "?"}, total {details.TotalTokenCount?.ToString() ?? "?"}.";
-        return new IntermediateUpdate(source, summary, false, IntermediateUpdateKind.Usage, executorId, responseId, messageId);
+        long? reportedCount = details.TotalTokenCount is >= 0 ? details.TotalTokenCount : null;
+        if (reportedCount is null
+            && details.InputTokenCount is long input && input >= 0
+            && details.OutputTokenCount is long output && output >= 0
+            && input <= long.MaxValue - output)
+        {
+            reportedCount = input + output;
+        }
+
+        return new IntermediateUpdate(source, summary, false, IntermediateUpdateKind.Usage, executorId, responseId, messageId)
+        {
+            ReportedTokenCount = reportedCount,
+            ReportedInputTokenCount = details.InputTokenCount,
+            ReportedOutputTokenCount = details.OutputTokenCount,
+        };
     }
 }

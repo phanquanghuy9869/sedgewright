@@ -69,6 +69,8 @@ Configure the provider, base URL, API key, and model that fit your work. Support
 
 Chat shows streamed progress and responses while work is running. When a tool call needs approval, you can approve or reject it. Long-running work can be cancelled from Chat instead of leaving you waiting for an opaque result.
 
+Agent and workflow chats show a live status line, one updating row per identifiable tool call, and a turn summary with elapsed time, observed tool calls, and reported token usage (total, input, and output when available). A `?` marks an unavailable count in the split. Select **Show details** on a tool row to inspect the tool name, arguments (including any shell command), result, and errors when provided. Long payloads are scrollable, and text results keep their original characters and line breaks. If you opened the details while the tool was still running, reopen them after it finishes to see its result. Reopening an agent chat still shows the original saved messages and activities rather than the live rows or summary.
+
 ### Keep your setup local
 
 Settings, agent definitions, workflow definitions, MCP definitions, and session-related state are persisted in a local SQLite database, `Sentinel.UI\sentinel.db`, under your user application-data folder (`%AppData%` on Windows). Workspace skills are discovered from the working folder you select. Sedgewright is local-first; it is not currently a hosted team workspace or a managed deployment platform.

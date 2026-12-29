@@ -157,7 +157,10 @@ internal static class SessionEventExtensions
                         executorId,
                         responseId,
                         messageId,
-                        Details: FormatCopilotEventDetails(planChangedEvent, $"Operation: {planOperation}"));
+                        Details: FormatCopilotEventDetails(planChangedEvent, $"Operation: {planOperation}"))
+                    {
+                        LiveStatus = "Updating the plan...",
+                    };
 
                 case SessionWorkspaceFileChangedEvent workspaceFileChangedEvent:
                     string fileOperation = workspaceFileChangedEvent.Data.Operation.ToString().ToLowerInvariant();
@@ -171,18 +174,18 @@ internal static class SessionEventExtensions
                         messageId,
                         Details: FormatCopilotEventDetails(workspaceFileChangedEvent));
 
-                case AssistantMessageEvent assistantMessage when !string.IsNullOrWhiteSpace(assistantMessage.Data.MessageId):
-                    return new IntermediateUpdate(
-                        source,
-                        "Copilot assistant response completed.",
-                        false,
-                        IntermediateUpdateKind.OtherContent,
-                        executorId,
-                        responseId,
-                        messageId,
-                        Details: FormatCopilotEventDetails(
-                            assistantMessage,
-                            $"Message ID: {assistantMessage.Data.MessageId}"));
+                // case AssistantMessageEvent assistantMessage when !string.IsNullOrWhiteSpace(assistantMessage.Data.MessageId):
+                //     return new IntermediateUpdate(
+                //         source,
+                //         "Copilot assistant response completed.",
+                //         false,
+                //         IntermediateUpdateKind.OtherContent,
+                //         executorId,
+                //         responseId,
+                //         messageId,
+                //         Details: FormatCopilotEventDetails(
+                //             assistantMessage,
+                //             $"Message ID: {assistantMessage.Data.MessageId}"));
 
                 default:
                     return null;

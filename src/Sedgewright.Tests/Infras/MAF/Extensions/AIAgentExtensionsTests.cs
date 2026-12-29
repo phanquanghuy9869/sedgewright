@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.Json;
 using System.Threading.Tasks;
 using GitHub.Copilot;
 using GitHub.Copilot.Rpc;
@@ -62,6 +63,23 @@ public sealed class AIAgentExtensionsTests
             Assert.That(update.Details, Does.Contain("Call ID: call-123"));
             Assert.That(update.Details, Does.Contain("Result:"));
             Assert.That(update.Details, Does.Contain("\"output\": \"ABC\""));
+        }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void ToActivityUpdate_ForTextFunctionResultPreservesUnicodeAndLineBreaks(bool asJsonElement)
+    {
+        const string output = "\U0001F504 Updated.\n{\n  \"offset\": \"+07:00\",\n  \"path\": \"C:\\temp\"\n}";
+        object payload = asJsonElement ? JsonSerializer.SerializeToElement(output) : output;
+        FunctionResultContent content = new("call-123", payload);
+
+        IntermediateUpdate update = content.ToActivityUpdate("Research Agent")!;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(update.Details, Is.EqualTo($"Call ID: call-123{Environment.NewLine}Result:{Environment.NewLine}{output}"));
+            Assert.That(update.ActivitySummary, Does.Contain("\U0001F504 Updated. { \"offset\": \"+07:00\", \"path\": \"C:\\temp\" }"));
         }
     }
 

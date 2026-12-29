@@ -160,7 +160,7 @@ public sealed class WorkflowActivityPublisher(
             }
 
             IntermediateUpdate? activity = content.ToActivityUpdate(source, executorId, update.ResponseId, update.MessageId);
-            if (activity is { Kind: not IntermediateUpdateKind.Usage and not IntermediateUpdateKind.ApprovalRequested })
+            if (activity is { Kind: not IntermediateUpdateKind.ApprovalRequested })
             {
                 await PublishAsync(activity).ConfigureAwait(false);
             }

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Sedgewright.Models;
 
 /// <summary>
@@ -183,6 +185,36 @@ public sealed record IntermediateUpdate(
 	string? Details = null,
 	string? PayloadPreview = null)
 {
+	/// <summary>
+	/// Gets the tool name supplied by the live event, without arguments or results.
+	/// </summary>
+	[JsonIgnore]
+	public string? ToolName { get; init; }
+
+	/// <summary>
+	/// Gets the total token count for this live response update, when available.
+	/// </summary>
+	[JsonIgnore]
+	public long? ReportedTokenCount { get; init; }
+
+	/// <summary>
+	/// Gets the input token count reported for this live response update.
+	/// </summary>
+	[JsonIgnore]
+	public long? ReportedInputTokenCount { get; init; }
+
+	/// <summary>
+	/// Gets the output token count reported for this live response update.
+	/// </summary>
+	[JsonIgnore]
+	public long? ReportedOutputTokenCount { get; init; }
+
+	/// <summary>
+	/// Gets a short, app-supplied status for provider-specific progress.
+	/// </summary>
+	[JsonIgnore]
+	public string? LiveStatus { get; init; }
+
 	/// <summary>
 	/// Gets whether the update includes a structured progress snapshot.
 	/// </summary>
